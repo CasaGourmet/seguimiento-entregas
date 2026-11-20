@@ -42,6 +42,8 @@ skip_covered = false
 
 [tool.ruff]
 line-length = 100
+# Script de una sola vez que genera los fixtures: no es código del producto.
+extend-exclude = ["tests/fixtures/generar_fixtures.py"]
 target-version = "py312"
 src = ["src", "tests"]
 

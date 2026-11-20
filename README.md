@@ -40,21 +40,39 @@ docs/        SRS y diagramas
 
 Requisitos: Python 3.12+, Docker con Docker Compose y git.
 
-```bash
-cp .env.example .env            # completar POSTGRES_PASSWORD con cualquier valor local
+Primero hay que crear el archivo `.env` (copiando `.env.example`); sin él `docker compose` falla.
+
+En **Windows (PowerShell)**:
+
+```powershell
+copy .env.example .env
 docker compose up --build       # levanta Postgres + API y corre las migraciones
 ```
+
+En **Linux o Mac**:
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+El `.env.example` ya trae una contraseña de desarrollo (`cambiar-en-local`) que sirve tal cual para local.
+Si la cambiás, evitá caracteres como `@`, `/` o `:` y cambiala también en `DATABASE_URL`.
+El `.env` no se sube a git.
 
 Probar: <http://localhost:8000/health> debe responder `{"status":"ok","database":"ok"}`.
 La documentación de la API queda en <http://localhost:8000/docs>.
 
 ### Sin Docker para la API (más cómodo para desarrollar)
 
+Requiere el `.env` del paso anterior, con `DATABASE_URL` apuntando a la misma contraseña que `POSTGRES_PASSWORD`.
+
 ```bash
 docker compose up -d db                     # solo la base
 python -m venv .venv
 source .venv/bin/activate                   # en Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -r requirements-dev.txt      # versiones fijas
+pip install --no-deps -e .
 alembic upgrade head                        # corre las migraciones
 uvicorn seguimiento.api.main:app --reload
 ```
@@ -70,18 +88,31 @@ uvicorn seguimiento.api.main:app --reload
 | Aplicar migraciones | `alembic upgrade head` |
 | Crear una migración | `alembic revision --autogenerate -m "descripcion"` |
 | Deshacer todas las migraciones | `alembic downgrade base` |
-| Revisar vulnerabilidades | `pip-audit --skip-editable` |
+| Revisar vulnerabilidades | `pip-audit --no-deps --disable-pip -r requirements.txt -r requirements-dev.txt` |
+
+## Versiones fijas de las librerías
+
+`requirements.txt` (producción) y `requirements-dev.txt` (desarrollo) tienen las versiones exactas y se
+generan desde `pyproject.toml`. Para actualizarlas (con Python 3.12):
+
+```bash
+pip install pip-tools
+pip-compile --strip-extras --no-header --annotation-style=line pyproject.toml -o requirements.txt
+pip-compile --strip-extras --no-header --annotation-style=line --extra dev pyproject.toml -o requirements-dev.txt
+```
 
 ## CI (GitHub Actions)
 
-En cada push y PR corren cuatro trabajos, y los cuatro tienen que estar en verde para mergear a `main`:
+En cada push y PR corren cinco trabajos, y los cinco tienen que estar en verde para mergear a `main`:
 
 1. **Lint y formato:** `ruff check` y `ruff format --check`.
 2. **Tests y cobertura del dominio:** falla si un test se rompe o si la cobertura de
    `seguimiento.dominio` baja de 80 % (RNF-28).
 3. **Migraciones contra base vacía:** `upgrade head`, `downgrade base` y otra vez `upgrade head`.
 4. **Escaneo de vulnerabilidades:** `pip-audit` sobre las dependencias (RNF-21).
-   Además, Dependabot propone actualizaciones cada semana.
+5. **Imagen Docker:** construye la imagen, levanta API + Postgres con `docker compose` y verifica `/health`.
+
+Dependabot propone actualizaciones cada semana.
 
 ## Pendiente (otras tarjetas)
 

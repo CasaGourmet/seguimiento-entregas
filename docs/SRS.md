@@ -62,7 +62,7 @@ Este documento define **qué debe hacer** el sistema de seguimiento de entregas 
 | **Ruta** | Recorrido de una camioneta en una fecha. Corresponde a una solapa del Excel RUTA. |
 | **Parada** | Un pedido dentro de una ruta, con su orden de visita. Un mismo pedido puede tener varias paradas en distintas fechas (si se reprograma). |
 | **Pedido** | Una venta identificada por su **comprobante**. |
-| **Comprobante** | Identificador del pedido que aparece al principio de la columna "Comentario" (por ejemplo FB9999-00000001, FA9999-00000002, NOP9999-00000003). |
+| **Comprobante** | Identificador del pedido que aparece al principio de la columna "Comentario" (por ejemplo FB0010-00009001, FA0010-00008001, NOP0999-00090001). |
 | **Repartidor** | Persona que hace la ruta. Es tercerizado (Sergio, fijo, o choferes de Transportes MyM). No tiene usuario en el sistema. |
 | **Usuario del panel** | Persona de Casa Gourmet con usuario y contraseña (Alejo, Tobias, quien atiende el WhatsApp). |
 | **Link del repartidor** | URL secreta que da acceso a una ruta. Vence a las 23:59 del día de la ruta. |
@@ -686,7 +686,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - CA: buscar "maria" encuentra "María"; buscar "0001234" encuentra el teléfono 1100001234; buscar FB9999-00000001 encuentra ese pedido.
+  - CA: buscar "maria" encuentra "María"; buscar "0001234" encuentra el teléfono 1100001234; buscar FB0010-00009001 encuentra ese pedido.
 
 <!-- end list -->
 

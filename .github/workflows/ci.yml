@@ -17,7 +17,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
 
@@ -30,7 +31,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pip install --no-deps -e .
       - name: Tests (falla si alguno se rompe)
         run: pytest --cov --cov-report=term
       - name: Cobertura del dominio >= 80 % (RNF-28)
@@ -58,7 +61,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e .
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install --no-deps -e .
       - run: alembic upgrade head
       - run: alembic downgrade base
       - run: alembic upgrade head
@@ -71,6 +76,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-      - run: pip install -e . pip-audit
-      - run: pip-audit --skip-editable
+      - run: pip install pip-audit
+      - run: pip-audit --no-deps --disable-pip -r requirements.txt -r requirements-dev.txt
+
+  docker:
+    name: Imagen Docker y arranque con Postgres
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - name: Construir y levantar (espera a que la API esté sana)
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: /health responde ok
+        run: |
+          curl -fsS http://localhost:8000/health | tee /dev/stderr | grep '"status":"ok"'
+      - name: Logs si falló
+        if: failure()
+        run: docker compose logs

@@ -8,9 +8,9 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = (
-        "postgresql+psycopg://seguimiento:cambiar-en-local@localhost:5432/seguimiento"
-    )
+    # Sin valor por defecto a propósito: si falta DATABASE_URL, la app no arranca
+    # (evita caer en una contraseña conocida por olvido).
+    database_url: str
 
 
 @lru_cache

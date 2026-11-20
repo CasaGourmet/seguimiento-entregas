@@ -4,7 +4,8 @@ Sistema para seguir el reparto del día: se importa la hoja de ruta (Excel RUTA)
 repartidor marca entregas desde el celular y el cliente ve el estado de su pedido.
 Los requisitos están en [docs/SRS.md](docs/SRS.md).
 
-> Repositorio **privado** de Casa Gourmet. No subir datos reales de clientes
+> Repositorio **privado**. Por ahora está en la cuenta de GitHub de Toto y se transfiere
+> a una organización de Casa Gourmet cuando exista (R-03). No subir datos reales de clientes
 > (nombres, teléfonos, direcciones) ni contraseñas. Las hojas de ruta reales (`.xlsx`)
 > están ignoradas por git.
 
@@ -16,7 +17,8 @@ Los requisitos están en [docs/SRS.md](docs/SRS.md).
   RF/RNF/RN del SRS que cubre.
 - **Flujo:** Backlog → Listo para desarrollar → En desarrollo (máx. 2) → Revisión de código →
   Testing → Validación humana → Terminado → Entregado.
-- **Ramas:** `main` está protegida. Todo cambio entra por pull request, con el CI en verde.
+- **Ramas:** nadie pushea directo a `main`. Todo cambio entra por pull request y se mergea
+  con los 4 checks del CI en verde (ver [docs/configurar-github.md](docs/configurar-github.md)).
   Nombre de rama sugerido: `tt-02-esqueleto`, `hu-01-login`, etc. El PR lleva el link a la tarjeta.
 
 ## Estructura
@@ -72,7 +74,7 @@ uvicorn seguimiento.api.main:app --reload
 
 ## CI (GitHub Actions)
 
-En cada push y PR corren cuatro trabajos; los cuatro son obligatorios para mergear a `main`:
+En cada push y PR corren cuatro trabajos, y los cuatro tienen que estar en verde para mergear a `main`:
 
 1. **Lint y formato:** `ruff check` y `ruff format --check`.
 2. **Tests y cobertura del dominio:** falla si un test se rompe o si la cobertura de

@@ -1,0 +1,47 @@
+# --- Datos reales: NUNCA al repo (RNF-28, RNF-23) ---
+# Las hojas de ruta reales no se suben. La única excepción es tests/fixtures/,
+# que solo puede tener copias ANONIMIZADAS (revisar antes de cada commit).
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+!tests/fixtures/**/*.xlsx
+!tests/fixtures/**/*.csv
+datos/
+exportaciones/
+backups/
+*.dump
+*.sql.gz
+
+# --- Secretos ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials*.json
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# --- Editores y SO ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*

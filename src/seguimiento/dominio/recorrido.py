@@ -4,6 +4,7 @@ Es el modelo en memoria de una ruta; no sabe de bases de datos. La capa de infra
 lo alimenta con los eventos guardados y persiste los eventos nuevos que devuelve.
 """
 
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
 from seguimiento.dominio.entidades import (
@@ -25,6 +26,25 @@ class Recorrido:
         self.paradas: dict[int, int] = {}  # parada_id -> orden
         self.eventos: list[Evento] = []
         self._salio = False
+
+    @classmethod
+    def reconstruir(
+        cls,
+        fecha_ruta: date,
+        paradas: Mapping[int, int],
+        eventos: Sequence[Evento],
+        *,
+        salio: bool,
+    ) -> "Recorrido":
+        """Arma el recorrido desde lo guardado: paradas (id -> orden) y eventos en orden."""
+        recorrido = cls(fecha_ruta)
+        recorrido.paradas = dict(paradas)
+        desconocidas = {e.parada_id for e in eventos} - recorrido.paradas.keys()
+        if desconocidas:
+            raise ValueError(f"Hay eventos de paradas desconocidas: {sorted(desconocidas)}")
+        recorrido.eventos = list(eventos)
+        recorrido._salio = salio
+        return recorrido
 
     # --- consultas -------------------------------------------------------
 

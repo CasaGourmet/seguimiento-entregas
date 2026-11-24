@@ -363,3 +363,42 @@ def test_los_eventos_automaticos_usan_la_hora_de_recepcion_del_disparador() -> N
     assert automatico.origen is O.AUTOMATICO
     assert automatico.hora == recibido
     assert automatico.ocurrido_en is None
+
+
+def test_reconstruir_desde_los_eventos_guardados_da_el_mismo_estado() -> None:
+    r, reloj = _ruta()
+    r.salir(O.PANEL, reloj())
+    _entregar(r, reloj, 1)
+    _entregar(r, reloj, 3)
+
+    copia = Recorrido.reconstruir(r.fecha_ruta, r.paradas, r.eventos, salio=True)
+
+    assert _estados(copia) == _estados(r)
+    assert copia.estado_ruta is r.estado_ruta
+
+
+def test_reconstruir_permite_seguir_operando_igual_que_el_original() -> None:
+    r, reloj = _ruta()
+    r.salir(O.PANEL, reloj())
+    _entregar(r, reloj, 1)
+    copia = Recorrido.reconstruir(r.fecha_ruta, r.paradas, r.eventos, salio=True)
+
+    momento = reloj()
+    del_original = r.cambiar(10, E.EN_CAMINO, O.PANEL, momento)
+    de_la_copia = copia.cambiar(10, E.EN_CAMINO, O.PANEL, momento)
+
+    assert de_la_copia == del_original
+    assert _estados(copia) == _estados(r)
+
+
+def test_reconstruir_una_ruta_que_no_salio_no_tiene_llegando() -> None:
+    r, _ = _ruta()
+    copia = Recorrido.reconstruir(r.fecha_ruta, r.paradas, r.eventos, salio=False)
+    assert copia.estado_ruta is EstadoRuta.PROGRAMADA
+    assert _llegando(copia) == []
+
+
+def test_reconstruir_rechaza_eventos_de_paradas_desconocidas() -> None:
+    r, _ = _ruta((1,))
+    with pytest.raises(ValueError, match="desconocida"):
+        Recorrido.reconstruir(r.fecha_ruta, {}, r.eventos, salio=False)

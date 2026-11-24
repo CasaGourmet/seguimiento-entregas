@@ -1,0 +1,144 @@
+"""Guarda en la base lo que decide el motor de estados (`dominio.recorrido`).
+
+Cada función trabaja dentro de la transacción de la sesión que recibe y NO confirma: en esa
+única transacción se insertan los Eventos nuevos, se actualiza `parada.estado` (copia del
+estado del último evento, §10.3) y `ruta.estado`. Quien llama hace `commit()` o `rollback()`,
+y con cualquiera de los dos queda todo o no queda nada.
+
+La ruta se lee con `SELECT ... FOR UPDATE`: dos cambios simultáneos sobre la misma ruta se
+ejecutan uno después del otro y RN-12 siempre se calcula sobre el estado real.
+"""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from seguimiento.dominio.entidades import EstadoParada, EstadoRuta, MotivoNoEntrega, OrigenEvento
+from seguimiento.dominio.eventos import Evento as EventoDominio
+from seguimiento.dominio.eventos import hora_efectiva
+from seguimiento.dominio.recorrido import Recorrido
+from seguimiento.infra.modelos import Evento, Parada, Ruta
+
+
+def _a_dominio(evento: Evento, ruta: Ruta) -> EventoDominio:
+    return EventoDominio(
+        parada_id=evento.parada_id,
+        estado_anterior=evento.estado_anterior,
+        estado_nuevo=evento.estado_nuevo,
+        origen=evento.origen,
+        usuario_id=evento.usuario_id,
+        motivo=evento.motivo,
+        ocurrido_en=evento.ocurrido_en,
+        recibido_en=evento.recibido_en,
+        hora=hora_efectiva(evento.ocurrido_en, evento.recibido_en, ruta.fecha),
+    )
+
+
+def _cargar(sesion: Session, ruta_id: int) -> tuple[Ruta, Recorrido]:
+    ruta = sesion.scalars(
+        select(Ruta)
+        .where(Ruta.id == ruta_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if ruta is None:
+        raise LookupError(f"No existe la ruta {ruta_id}")
+    paradas = dict(
+        sesion.execute(select(Parada.id, Parada.orden).where(Parada.ruta_id == ruta_id)).all()
+    )
+    eventos = sesion.scalars(
+        select(Evento).where(Evento.parada_id.in_(paradas)).order_by(Evento.id)
+    ).all()
+    recorrido = Recorrido.reconstruir(
+        ruta.fecha,
+        paradas,
+        [_a_dominio(e, ruta) for e in eventos],
+        salio=ruta.estado is not EstadoRuta.PROGRAMADA,
+    )
+    return ruta, recorrido
+
+
+def _guardar(
+    sesion: Session, ruta: Ruta, recorrido: Recorrido, nuevos: list[EventoDominio]
+) -> list[Evento]:
+    guardados = [
+        Evento(
+            parada_id=e.parada_id,
+            estado_anterior=e.estado_anterior,
+            estado_nuevo=e.estado_nuevo,
+            origen=e.origen,
+            usuario_id=e.usuario_id,
+            motivo=e.motivo,
+            ocurrido_en=e.ocurrido_en,
+            recibido_en=e.recibido_en,
+        )
+        for e in nuevos
+    ]
+    # Se insertan de a uno para que los id respeten el orden en que ocurrieron.
+    for evento in guardados:
+        sesion.add(evento)
+        sesion.flush()
+    for parada_id in {e.parada_id for e in nuevos}:
+        parada = sesion.get(Parada, parada_id)
+        assert parada is not None
+        parada.estado = recorrido.estado(parada_id)  # type: ignore[assignment]
+    ruta.estado = recorrido.estado_ruta
+    sesion.flush()
+    return guardados
+
+
+def alta_parada(
+    sesion: Session,
+    ruta_id: int,
+    pedido_id: int,
+    orden: int,
+    recibido_en: datetime,
+    **datos: Any,
+) -> Parada:
+    """Crea la parada (PROGRAMADA) y su primer evento, que viene de la importación."""
+    ruta, recorrido = _cargar(sesion, ruta_id)
+    parada = Parada(ruta_id=ruta_id, pedido_id=pedido_id, orden=orden, **datos)
+    sesion.add(parada)
+    sesion.flush()
+    evento = recorrido.alta(parada.id, orden, recibido_en)
+    _guardar(sesion, ruta, recorrido, [evento])
+    return parada
+
+
+def salir_ruta(
+    sesion: Session, ruta_id: int, origen: OrigenEvento, recibido_en: datetime
+) -> list[Evento]:
+    """CU-05: la ruta sale; las paradas pasan a EN_CAMINO y la primera a LLEGANDO."""
+    ruta, recorrido = _cargar(sesion, ruta_id)
+    nuevos = recorrido.salir(origen, recibido_en)
+    return _guardar(sesion, ruta, recorrido, nuevos)
+
+
+def cambiar_estado(
+    sesion: Session,
+    parada_id: int,
+    hacia: EstadoParada,
+    origen: OrigenEvento,
+    recibido_en: datetime,
+    *,
+    usuario_id: int | None = None,
+    motivo: MotivoNoEntrega | None = None,
+    ocurrido_en: datetime | None = None,
+) -> list[Evento]:
+    """Entregar, no entregar, deshacer, quitar...: el cambio pedido más lo que dispara RN-12."""
+    parada = sesion.get(Parada, parada_id)
+    if parada is None:
+        raise LookupError(f"No existe la parada {parada_id}")
+    ruta, recorrido = _cargar(sesion, parada.ruta_id)
+    nuevos = recorrido.cambiar(
+        parada_id,
+        hacia,
+        origen,
+        recibido_en,
+        usuario_id=usuario_id,
+        motivo=motivo,
+        ocurrido_en=ocurrido_en,
+    )
+    return _guardar(sesion, ruta, recorrido, nuevos)

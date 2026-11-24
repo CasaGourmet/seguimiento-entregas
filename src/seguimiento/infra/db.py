@@ -1,14 +1,25 @@
 from collections.abc import Iterator
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, MetaData, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from seguimiento.infra.config import get_settings
 
+# Nombres de restricciones predecibles: las migraciones pueden bajarlas por nombre.
+CONVENCION_NOMBRES = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
 
 class Base(DeclarativeBase):
-    """Base de los modelos ORM. Las tablas llegan en TT-05."""
+    """Base de los modelos ORM (las tablas están en seguimiento.infra.modelos)."""
+
+    metadata = MetaData(naming_convention=CONVENCION_NOMBRES)
 
 
 @lru_cache

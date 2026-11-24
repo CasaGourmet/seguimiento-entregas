@@ -185,6 +185,15 @@ def test_evento_no_se_puede_modificar_con_sql(engine) -> None:
         s.execute(text("DELETE FROM evento WHERE id = :i"), {"i": eid})
 
 
+def test_evento_no_se_puede_truncar_con_sql(engine) -> None:
+    with Session(engine) as s:
+        alta(s, nueva_parada(s, nueva_ruta(s), nuevo_pedido(s)))
+        s.commit()
+
+    with Session(engine) as s, pytest.raises(DBAPIError, match=r"inmutable.*TRUNCATE"):
+        s.execute(text("TRUNCATE TABLE evento"))
+
+
 def test_evento_no_se_puede_modificar_ni_borrar_con_el_orm(engine) -> None:
     with Session(engine) as s:
         evento = alta(s, nueva_parada(s, nueva_ruta(s), nuevo_pedido(s)))

@@ -190,7 +190,7 @@ def test_evento_no_se_puede_truncar_con_sql(engine) -> None:
         alta(s, nueva_parada(s, nueva_ruta(s), nuevo_pedido(s)))
         s.commit()
 
-    with Session(engine) as s, pytest.raises(DBAPIError, match="inmutable.*TRUNCATE"):
+    with Session(engine) as s, pytest.raises(DBAPIError, match=r"inmutable.*TRUNCATE"):
         s.execute(text("TRUNCATE TABLE evento"))
 
 

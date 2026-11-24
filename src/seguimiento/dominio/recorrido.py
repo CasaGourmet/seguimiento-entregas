@@ -1,0 +1,148 @@
+"""Motor de una ruta: aplica transiciones (§10.2), registra eventos (§10.3) y RN-12.
+
+Es el modelo en memoria de una ruta; no sabe de bases de datos. La capa de infraestructura
+lo alimenta con los eventos guardados y persiste los eventos nuevos que devuelve.
+"""
+
+from datetime import date, datetime
+
+from seguimiento.dominio.entidades import (
+    EstadoParada,
+    EstadoRuta,
+    MotivoNoEntrega,
+    OrigenEvento,
+)
+from seguimiento.dominio.eventos import Evento, crear_evento, estado_actual
+from seguimiento.dominio.proxima_parada import ParadaAbierta, cambios_llegando
+
+_CERRADAS = (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
+_ABIERTAS = (EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO)
+
+
+class Recorrido:
+    def __init__(self, fecha_ruta: date) -> None:
+        self.fecha_ruta = fecha_ruta
+        self.paradas: dict[int, int] = {}  # parada_id -> orden
+        self.eventos: list[Evento] = []
+        self._salio = False
+
+    # --- consultas -------------------------------------------------------
+
+    def historial(self, parada_id: int) -> list[Evento]:
+        self._exigir(parada_id)
+        return [e for e in self.eventos if e.parada_id == parada_id]
+
+    def estado(self, parada_id: int) -> EstadoParada | None:
+        return estado_actual(self.historial(parada_id))
+
+    @property
+    def estado_ruta(self) -> EstadoRuta:
+        if not self._salio:
+            return EstadoRuta.PROGRAMADA
+        if any(self.estado(pid) in _ABIERTAS for pid in self.paradas):
+            return EstadoRuta.EN_CAMINO
+        return EstadoRuta.CERRADA
+
+    # --- operaciones -----------------------------------------------------
+
+    def alta(self, parada_id: int, orden: int, recibido_en: datetime) -> Evento:
+        if parada_id in self.paradas:
+            raise ValueError(f"La parada {parada_id} ya existe")
+        if orden in self.paradas.values():
+            raise ValueError(f"Ya hay una parada con orden {orden} en la ruta")
+        evento = crear_evento(
+            [],
+            parada_id=parada_id,
+            hacia=EstadoParada.PROGRAMADA,
+            origen=OrigenEvento.IMPORTACION,
+            recibido_en=recibido_en,
+            fecha_ruta=self.fecha_ruta,
+        )
+        self.paradas[parada_id] = orden
+        self.eventos.append(evento)
+        return evento
+
+    def salir(self, origen: OrigenEvento, recibido_en: datetime) -> list[Evento]:
+        """CU-05: las PROGRAMADA pasan a EN_CAMINO y la primera abierta a LLEGANDO."""
+        if self._salio:
+            raise ValueError("La ruta ya salió")
+        programadas = sorted(
+            (pid for pid in self.paradas if self.estado(pid) is EstadoParada.PROGRAMADA),
+            key=self.paradas.__getitem__,
+        )
+        # Se validan todas antes de guardar nada: si una falla, no queda a medias.
+        nuevos = [
+            crear_evento(
+                self.historial(pid),
+                parada_id=pid,
+                hacia=EstadoParada.EN_CAMINO,
+                origen=origen,
+                recibido_en=recibido_en,
+                fecha_ruta=self.fecha_ruta,
+            )
+            for pid in programadas
+        ]
+        self.eventos.extend(nuevos)
+        self._salio = True
+        return nuevos + self._aplicar_rn12(recibido_en)
+
+    def cambiar(
+        self,
+        parada_id: int,
+        hacia: EstadoParada,
+        origen: OrigenEvento,
+        recibido_en: datetime,
+        *,
+        usuario_id: int | None = None,
+        motivo: MotivoNoEntrega | None = None,
+        ocurrido_en: datetime | None = None,
+    ) -> list[Evento]:
+        """Un cambio pedido por alguien, más los cambios automáticos que dispara RN-12.
+
+        Si la transición es inválida lanza `TransicionInvalida` y no cambia nada.
+        """
+        evento = crear_evento(
+            self.historial(parada_id),
+            parada_id=parada_id,
+            hacia=hacia,
+            origen=origen,
+            recibido_en=recibido_en,
+            fecha_ruta=self.fecha_ruta,
+            usuario_id=usuario_id,
+            motivo=motivo,
+            ocurrido_en=ocurrido_en,
+        )
+        self.eventos.append(evento)
+        nuevos = [evento]
+        if self._salio:
+            nuevos += self._aplicar_rn12(recibido_en)
+        return nuevos
+
+    # --- internos --------------------------------------------------------
+
+    def _exigir(self, parada_id: int) -> None:
+        if parada_id not in self.paradas:
+            raise KeyError(f"No existe la parada {parada_id} en la ruta")
+
+    def _orden_ultima_cerrada(self) -> int | None:
+        """Orden de la parada cerrada cuyo cierre fue el más reciente (k de RN-12)."""
+        for evento in reversed(self.eventos):
+            if self.estado(evento.parada_id) in _CERRADAS and evento.estado_nuevo in _CERRADAS:
+                return self.paradas[evento.parada_id]
+        return None
+
+    def _aplicar_rn12(self, recibido_en: datetime) -> list[Evento]:
+        fotos = [ParadaAbierta(pid, orden, self.estado(pid)) for pid, orden in self.paradas.items()]
+        nuevos = []
+        for parada_id, hacia in cambios_llegando(fotos, self._orden_ultima_cerrada()):
+            evento = crear_evento(
+                self.historial(parada_id),
+                parada_id=parada_id,
+                hacia=hacia,
+                origen=OrigenEvento.AUTOMATICO,
+                recibido_en=recibido_en,
+                fecha_ruta=self.fecha_ruta,
+            )
+            self.eventos.append(evento)
+            nuevos.append(evento)
+        return nuevos

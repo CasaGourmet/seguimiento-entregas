@@ -11,6 +11,7 @@ ejecutan uno después del otro y RN-12 siempre se calcula sobre el estado real.
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,6 +34,7 @@ def _a_dominio(evento: Evento, ruta: Ruta) -> EventoDominio:
         ocurrido_en=evento.ocurrido_en,
         recibido_en=evento.recibido_en,
         hora=hora_efectiva(evento.ocurrido_en, evento.recibido_en, ruta.fecha),
+        id_accion=evento.id_accion,
     )
 
 
@@ -73,6 +75,7 @@ def _guardar(
             motivo=e.motivo,
             ocurrido_en=e.ocurrido_en,
             recibido_en=e.recibido_en,
+            id_accion=e.id_accion,
         )
         for e in nuevos
     ]
@@ -126,12 +129,19 @@ def cambiar_estado(
     usuario_id: int | None = None,
     motivo: MotivoNoEntrega | None = None,
     ocurrido_en: datetime | None = None,
+    id_accion: UUID | None = None,
 ) -> list[Evento]:
-    """Entregar, no entregar, deshacer, quitar...: el cambio pedido más lo que dispara RN-12."""
+    """Entregar, no entregar, deshacer, quitar...: el cambio pedido más lo que dispara RN-12.
+
+    Con `id_accion` es idempotente (CU-17): si esa acción ya se aplicó devuelve una lista
+    vacía y no escribe nada; un cambio real siempre devuelve al menos un evento.
+    """
     parada = sesion.get(Parada, parada_id)
     if parada is None:
         raise LookupError(f"No existe la parada {parada_id}")
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
+    if id_accion is not None and recorrido.ya_aplicada(id_accion):
+        return []
     nuevos = recorrido.cambiar(
         parada_id,
         hacia,
@@ -140,5 +150,6 @@ def cambiar_estado(
         usuario_id=usuario_id,
         motivo=motivo,
         ocurrido_en=ocurrido_en,
+        id_accion=id_accion,
     )
     return _guardar(sesion, ruta, recorrido, nuevos)

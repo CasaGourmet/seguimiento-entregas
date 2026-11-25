@@ -6,6 +6,7 @@ lo alimenta con los eventos guardados y persiste los eventos nuevos que devuelve
 
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
+from uuid import UUID
 
 from seguimiento.dominio.entidades import (
     EstadoParada,
@@ -51,6 +52,10 @@ class Recorrido:
     def historial(self, parada_id: int) -> list[Evento]:
         self._exigir(parada_id)
         return [e for e in self.eventos if e.parada_id == parada_id]
+
+    def ya_aplicada(self, id_accion: UUID) -> bool:
+        """True si una acción con esa clave ya generó un evento (idempotencia, CU-17)."""
+        return any(e.id_accion == id_accion for e in self.eventos)
 
     def estado(self, parada_id: int) -> EstadoParada | None:
         return estado_actual(self.historial(parada_id))
@@ -116,6 +121,7 @@ class Recorrido:
         usuario_id: int | None = None,
         motivo: MotivoNoEntrega | None = None,
         ocurrido_en: datetime | None = None,
+        id_accion: UUID | None = None,
     ) -> list[Evento]:
         """Un cambio pedido por alguien, más los cambios automáticos que dispara RN-12.
 
@@ -131,6 +137,7 @@ class Recorrido:
             usuario_id=usuario_id,
             motivo=motivo,
             ocurrido_en=ocurrido_en,
+            id_accion=id_accion,
         )
         self.eventos.append(evento)
         nuevos = [evento]

@@ -1,0 +1,235 @@
+"""El estado de la parada y sus eventos se guardan juntos, en una sola transacción (§10.3)."""
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from seguimiento.dominio.entidades import (
+    EstadoParada,
+    EstadoRuta,
+    MotivoNoEntrega,
+    OrigenEvento,
+)
+from seguimiento.dominio.maquina_estados import TransicionInvalida
+from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
+from seguimiento.infra.servicio_recorrido import alta_parada, cambiar_estado, salir_ruta
+
+pytestmark = pytest.mark.integracion
+
+E = EstadoParada
+O = OrigenEvento  # noqa: E741
+INICIO = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def sesion(engine: Engine) -> Iterator[Session]:
+    with Session(engine) as s:
+        yield s
+
+
+def _momento(minutos: int) -> datetime:
+    return INICIO + timedelta(minutes=minutos)
+
+
+def _armar_ruta(sesion: Session, cantidad: int = 3) -> tuple[int, list[int]]:
+    ruta = Ruta(fecha=date(2026, 11, 24), repartidor="Repartidor Uno")
+    sesion.add(ruta)
+    sesion.flush()
+    ids = []
+    for orden in range(1, cantidad + 1):
+        pedido = Pedido(comprobante=f"FA9999-0000000{orden}", nombre="Cliente Ficticio")
+        sesion.add(pedido)
+        sesion.flush()
+        parada = alta_parada(sesion, ruta.id, pedido.id, orden, _momento(orden))
+        ids.append(parada.id)
+    sesion.commit()
+    return ruta.id, ids
+
+
+def _estados(sesion: Session, ids: list[int]) -> list[EstadoParada]:
+    sesion.expire_all()
+    return [sesion.get(Parada, pid).estado for pid in ids]
+
+
+def _contar_eventos(sesion: Session) -> int:
+    return sesion.scalar(select(func.count()).select_from(Evento)) or 0
+
+
+def _verificar_invariantes(sesion: Session, ruta_id: int) -> None:
+    """parada.estado es copia del último evento; nunca hay dos LLEGANDO en la ruta."""
+    sesion.expire_all()
+    paradas = sesion.scalars(select(Parada).where(Parada.ruta_id == ruta_id)).all()
+    for parada in paradas:
+        ultimo = sesion.scalars(
+            select(Evento).where(Evento.parada_id == parada.id).order_by(Evento.id.desc())
+        ).first()
+        assert ultimo is not None
+        assert parada.estado is ultimo.estado_nuevo
+    assert sum(p.estado is E.LLEGANDO for p in paradas) <= 1
+
+
+def test_alta_guarda_la_parada_programada_y_su_primer_evento(sesion: Session) -> None:
+    ruta_id, (parada_id,) = _armar_ruta(sesion, 1)
+    parada = sesion.get(Parada, parada_id)
+    assert parada.estado is E.PROGRAMADA
+    (evento,) = sesion.scalars(select(Evento).where(Evento.parada_id == parada_id)).all()
+    assert (evento.estado_anterior, evento.estado_nuevo, evento.origen) == (
+        None,
+        E.PROGRAMADA,
+        O.IMPORTACION,
+    )
+    assert sesion.get(Ruta, ruta_id).estado is EstadoRuta.PROGRAMADA
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_salida_deja_la_primera_llegando_y_las_demas_en_camino(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+    assert _estados(sesion, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+    assert sesion.get(Ruta, ruta_id).estado is EstadoRuta.EN_CAMINO
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_entregar_guarda_el_evento_y_pasa_la_siguiente_a_llegando(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+
+    nuevos = cambiar_estado(
+        sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), usuario_id=None
+    )
+    sesion.commit()
+
+    assert [(e.parada_id, e.estado_nuevo, e.origen) for e in nuevos] == [
+        (ids[0], E.ENTREGADA, O.REPARTIDOR),
+        (ids[1], E.LLEGANDO, O.AUTOMATICO),
+    ]
+    assert _estados(sesion, ids) == [E.ENTREGADA, E.LLEGANDO, E.EN_CAMINO]
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_deshacer_actualiza_las_dos_paradas_y_deja_historial(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20))
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+
+    cambiar_estado(sesion, ids[0], E.EN_CAMINO, O.REPARTIDOR, _momento(21))
+    sesion.commit()
+
+    assert _estados(sesion, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+    assert _contar_eventos(sesion) == antes + 3  # deshacer + baja de la 2 + alta de la 1
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_cerrar_la_ultima_cierra_la_ruta_y_deshacer_la_reabre(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 2)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    for minuto, pid in enumerate(ids, start=20):
+        cambiar_estado(sesion, pid, E.ENTREGADA, O.REPARTIDOR, _momento(minuto))
+    sesion.commit()
+    assert sesion.get(Ruta, ruta_id).estado is EstadoRuta.CERRADA
+    assert _estados(sesion, ids) == [E.ENTREGADA, E.ENTREGADA]
+
+    cambiar_estado(sesion, ids[1], E.EN_CAMINO, O.PANEL, _momento(30), usuario_id=None)
+    sesion.commit()
+
+    assert sesion.get(Ruta, ruta_id).estado is EstadoRuta.EN_CAMINO
+    assert _estados(sesion, ids) == [E.ENTREGADA, E.LLEGANDO]
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_no_entregada_guarda_el_motivo_y_las_dos_horas(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 2)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    celular = _momento(18)
+    cambiar_estado(
+        sesion,
+        ids[0],
+        E.NO_ENTREGADA,
+        O.REPARTIDOR,
+        _momento(25),
+        motivo=MotivoNoEntrega.NO_HABIA_NADIE,
+        ocurrido_en=celular,
+    )
+    sesion.commit()
+    evento = sesion.scalars(
+        select(Evento).where(Evento.parada_id == ids[0], Evento.estado_nuevo == E.NO_ENTREGADA)
+    ).one()
+    assert evento.motivo is MotivoNoEntrega.NO_HABIA_NADIE
+    assert evento.ocurrido_en == celular
+    assert evento.recibido_en == _momento(25)
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_transicion_invalida_no_escribe_nada(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+
+    with pytest.raises(TransicionInvalida):
+        cambiar_estado(sesion, ids[1], E.LLEGANDO, O.PANEL, _momento(11))
+    sesion.rollback()
+
+    assert _contar_eventos(sesion) == antes
+    assert _estados(sesion, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+
+
+def test_eventos_y_estado_se_guardan_en_la_misma_transaccion(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20))
+    sesion.rollback()  # el que llamó no confirmó: no queda ni el evento ni el estado nuevo
+
+    assert _contar_eventos(sesion) == antes
+    assert _estados(sesion, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_cada_operacion_reconstruye_desde_la_base_con_sesiones_distintas(
+    engine: Engine,
+) -> None:
+    with Session(engine) as s:
+        ruta_id, ids = _armar_ruta(s)
+    with Session(engine) as s:
+        salir_ruta(s, ruta_id, O.PANEL, _momento(10))
+        s.commit()
+    with Session(engine) as s:
+        cambiar_estado(s, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20))
+        s.commit()
+    with Session(engine) as s:
+        cambiar_estado(s, ids[0], E.EN_CAMINO, O.REPARTIDOR, _momento(21))
+        s.commit()
+    with Session(engine) as s:
+        assert _estados(s, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+        _verificar_invariantes(s, ruta_id)
+
+
+def test_los_eventos_se_guardan_en_el_orden_en_que_ocurrieron(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 2)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20))
+    sesion.commit()
+    eventos = sesion.scalars(select(Evento).order_by(Evento.id)).all()
+    ultimos = [(e.parada_id, e.estado_nuevo) for e in eventos[-2:]]
+    assert ultimos == [(ids[0], E.ENTREGADA), (ids[1], E.LLEGANDO)]
+
+
+def test_parada_inexistente_se_informa(sesion: Session) -> None:
+    _armar_ruta(sesion, 1)
+    with pytest.raises(LookupError, match="parada"):
+        cambiar_estado(sesion, 999999, E.ENTREGADA, O.PANEL, _momento(5))
+
+
+def test_ruta_inexistente_se_informa(sesion: Session) -> None:
+    with pytest.raises(LookupError, match="ruta"):
+        salir_ruta(sesion, 999999, O.PANEL, _momento(5))

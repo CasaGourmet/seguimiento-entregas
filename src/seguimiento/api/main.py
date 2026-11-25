@@ -2,11 +2,17 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Response, status
 
+from seguimiento.api.links import panel as links_panel
+from seguimiento.api.links import repartidor as links_repartidor
+from seguimiento.api.logs import proteger_logs
 from seguimiento.api.paradas import router as paradas
 from seguimiento.infra.db import base_disponible
 
 app = FastAPI(title="Seguimiento de entregas - Casa Gourmet", version="0.1.0")
 app.include_router(paradas)
+app.include_router(links_panel)
+app.include_router(links_repartidor)
+proteger_logs()
 
 
 def verificar_base() -> bool:

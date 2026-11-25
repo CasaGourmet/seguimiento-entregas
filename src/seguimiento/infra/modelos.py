@@ -11,6 +11,7 @@ Decisiones que hace cumplir la base misma (no solo la aplicación):
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, date, datetime, time
 from enum import Enum as PyEnum
 from typing import Any
@@ -28,6 +29,7 @@ from sqlalchemy import (
     String,
     Time,
     UniqueConstraint,
+    Uuid,
     event,
     func,
     text,
@@ -238,6 +240,8 @@ class Evento(Base):
     # RN-20: hora del celular (si vino) y hora de recepción en el servidor; se guardan las dos.
     ocurrido_en: Mapped[datetime | None] = mapped_column(FechaHoraUTC, nullable=True)
     recibido_en: Mapped[datetime] = mapped_column(FechaHoraUTC, server_default=_ahora())
+    # Clave de idempotencia de la acción del celular (CU-17): una acción repetida no duplica.
+    id_accion: Mapped[uuid.UUID | None] = mapped_column(Uuid, unique=True, nullable=True)
     # Sin datos personales (§10.3, RN-18).
     datos: Mapped[dict[str, Any]] = mapped_column(
         JSONB, default=dict, server_default=text("'{}'::jsonb")

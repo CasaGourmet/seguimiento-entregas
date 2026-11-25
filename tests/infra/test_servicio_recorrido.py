@@ -2,9 +2,11 @@
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from seguimiento.dominio.entidades import (
@@ -13,6 +15,7 @@ from seguimiento.dominio.entidades import (
     MotivoNoEntrega,
     OrigenEvento,
 )
+from seguimiento.dominio.eventos import DeshacerNoPermitido
 from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
 from seguimiento.infra.servicio_recorrido import alta_parada, cambiar_estado, salir_ruta
@@ -233,3 +236,87 @@ def test_parada_inexistente_se_informa(sesion: Session) -> None:
 def test_ruta_inexistente_se_informa(sesion: Session) -> None:
     with pytest.raises(LookupError, match="ruta"):
         salir_ruta(sesion, 999999, O.PANEL, _momento(5))
+
+
+# --- TT-10: idempotencia (CU-17) y deshacer del repartidor (CU-15) ---------------------------
+
+
+def _en_camino(sesion: Session, cantidad: int = 3) -> tuple[int, list[int]]:
+    ruta_id, ids = _armar_ruta(sesion, cantidad)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+    return ruta_id, ids
+
+
+def test_una_accion_repetida_no_duplica_eventos(sesion: Session) -> None:
+    ruta_id, ids = _en_camino(sesion)
+    clave = uuid4()
+    primera = cambiar_estado(
+        sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=clave
+    )
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+    repetida = cambiar_estado(
+        sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(21), id_accion=clave
+    )
+    sesion.commit()
+    assert len(primera) >= 1
+    assert repetida == []
+    assert _contar_eventos(sesion) == antes
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_dos_claves_distintas_son_dos_acciones(sesion: Session) -> None:
+    _ruta_id, ids = _en_camino(sesion)
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=uuid4())
+    with pytest.raises(TransicionInvalida):
+        cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(21), id_accion=uuid4())
+
+
+def test_la_base_rechaza_dos_eventos_con_la_misma_clave(sesion: Session) -> None:
+    _ruta_id, ids = _en_camino(sesion)
+    clave = uuid4()
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=clave)
+    sesion.commit()
+    sesion.add(
+        Evento(
+            parada_id=ids[1],
+            estado_anterior=E.EN_CAMINO,
+            estado_nuevo=E.ENTREGADA,
+            origen=O.REPARTIDOR,
+            id_accion=clave,
+            recibido_en=_momento(30),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        sesion.flush()
+    sesion.rollback()
+
+
+def test_el_repartidor_deshace_dentro_de_los_2_minutos(sesion: Session) -> None:
+    ruta_id, ids = _en_camino(sesion)
+    cambiar_estado(
+        sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), ocurrido_en=_momento(20)
+    )
+    cambiar_estado(
+        sesion, ids[0], E.EN_CAMINO, O.REPARTIDOR, _momento(21), ocurrido_en=_momento(21)
+    )
+    sesion.commit()
+    assert _estados(sesion, ids) == [E.LLEGANDO, E.EN_CAMINO, E.EN_CAMINO]
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_el_deshacer_fuera_de_ventana_no_escribe_nada(sesion: Session) -> None:
+    ruta_id, ids = _en_camino(sesion)
+    cambiar_estado(
+        sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), ocurrido_en=_momento(20)
+    )
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+    with pytest.raises(DeshacerNoPermitido):
+        cambiar_estado(
+            sesion, ids[0], E.EN_CAMINO, O.REPARTIDOR, _momento(30), ocurrido_en=_momento(30)
+        )
+    sesion.rollback()
+    assert _contar_eventos(sesion) == antes
+    _verificar_invariantes(sesion, ruta_id)

@@ -70,7 +70,7 @@ jobs:
       - name: Pruebas de integración (restricciones, trigger de Evento, migraciones sin diferencias)
         env:
           TEST_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
-        run: pytest tests/infra --no-cov
+        run: pytest tests/infra tests/api --no-cov
 
   dependencias:
     name: Escaneo de vulnerabilidades (RNF-21)

@@ -9,12 +9,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from seguimiento.api.acceso import exigir_sesion_api
 from seguimiento.api.limite import limitador_publico
 from seguimiento.api.main import app
 from seguimiento.api.paradas import ahora
 from seguimiento.dominio.entidades import EstadoParada
 from seguimiento.infra.db import get_session
-from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.modelos import Parada, Pedido, Ruta, Usuario
 
 pytestmark = pytest.mark.integracion
 
@@ -41,6 +42,8 @@ def cliente(
     limitador_publico.reiniciar()
     app.dependency_overrides[get_session] = sesion
     app.dependency_overrides[ahora] = lambda: reloj["ahora"]
+    # La sesión del panel se prueba en test_acceso.py; acá se la da por iniciada.
+    app.dependency_overrides[exigir_sesion_api] = lambda: Usuario(id=1, username="operadora")
     yield TestClient(app)
     app.dependency_overrides.clear()
     config.get_settings.cache_clear()

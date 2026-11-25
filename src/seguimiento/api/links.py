@@ -1,7 +1,7 @@
 """Link del repartidor (HU-06; SRS RF-15, RF-35, CU-06, RN-15, RN-17, RNF-17, RNF-18).
 
-- `POST /api/rutas/{id}/link-repartidor`: lo usa el panel. TODAVÍA SIN LOGIN: HU-01 lo protege
-  (igual que a `/api/paradas`) y no se publica hasta entonces.
+- `POST /api/rutas/{id}/link-repartidor`: lo usa el panel. HU-01 lo protege con la sesión
+  (se engancha en `main.py`).
 - `GET /api/repartidor/{token}/ruta`: lo usa el celular del repartidor; el token es la credencial.
   Sin token válido responde siempre lo mismo, sea inexistente, vencido o revocado (RNF-18).
 """

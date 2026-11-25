@@ -1,8 +1,8 @@
 """Cambio de estado de una parada y su historial (TT-10; SRS RF-28, RF-31, CU-13..CU-15).
 
-Es el núcleo, todavía SIN autenticación: HU-01 (sesión del panel) y HU-06 (link del repartidor)
-lo van a colgar de `/api/panel/...` y `/api/repartidor/{token}/...` y ahí el `origen` dejará de
-venir en el cuerpo para fijarlo el servidor según quién llama. Hasta entonces no se publica.
+Es el núcleo. HU-01 lo cuelga de `/api/panel/...` detrás de la sesión (en `main.py`): ahí el
+servidor fija `origen=PANEL` y el `usuario_id` de quien inició sesión, y lo que venga en el
+cuerpo se ignora. HU-06 hará lo mismo con `/api/repartidor/{token}/...`.
 
 Las reglas (transiciones, RN-12, ventana del deshacer, idempotencia) viven en el dominio y en
 `servicio_recorrido`; acá solo se traduce HTTP <-> servicio y se confirma la transacción.
@@ -17,14 +17,15 @@ from pydantic import AwareDatetime, BaseModel, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from seguimiento.api.acceso import exigir_sesion_api
 from seguimiento.dominio.entidades import EstadoParada, MotivoNoEntrega, OrigenEvento
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.infra.db import get_session
-from seguimiento.infra.modelos import Evento, Parada, Ruta
+from seguimiento.infra.modelos import Evento, Parada, Ruta, Usuario
 from seguimiento.infra.servicio_recorrido import cambiar_estado
 
-router = APIRouter(prefix="/api/paradas", tags=["paradas"])
+router = APIRouter(prefix="/api/panel/paradas", tags=["paradas"])
 
 
 def ahora() -> datetime:
@@ -83,11 +84,16 @@ def _hora(evento: Evento, fecha_ruta: date) -> datetime:
 
 SesionDep = Annotated[Session, Depends(get_session)]
 AhoraDep = Annotated[datetime, Depends(ahora)]
+UsuarioDep = Annotated[Usuario, Depends(exigir_sesion_api)]
 
 
 @router.post("/{parada_id}/estado")
 def post_estado(
-    parada_id: int, cuerpo: CambioDeEstado, sesion: SesionDep, recibido_en: AhoraDep
+    parada_id: int,
+    cuerpo: CambioDeEstado,
+    sesion: SesionDep,
+    recibido_en: AhoraDep,
+    usuario: UsuarioDep,
 ) -> Resultado:
     """Entregar, no entregar, deshacer o corregir: mueve la parada y aplica RN-12."""
     try:
@@ -95,9 +101,9 @@ def post_estado(
             sesion,
             parada_id,
             cuerpo.estado,
-            cuerpo.origen,
+            OrigenEvento.PANEL,  # lo fija el servidor, no el cuerpo
             recibido_en,
-            usuario_id=cuerpo.usuario_id,
+            usuario_id=usuario.id,
             motivo=cuerpo.motivo,
             ocurrido_en=cuerpo.ocurrido_en,
             id_accion=cuerpo.id_accion,

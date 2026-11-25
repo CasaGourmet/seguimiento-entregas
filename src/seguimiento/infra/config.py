@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     # Sin valor por defecto a propósito: si falta DATABASE_URL, la app no arranca
     # (evita caer en una contraseña conocida por olvido).
     database_url: str
+    # La cookie de sesión viaja solo por https (RNF-20). Poner COOKIE_SEGURO=false únicamente
+    # para probar en local sin https.
+    cookie_seguro: bool = True
 
     # Dirección pública de la app: con ella se arman los links que se mandan por WhatsApp.
     base_publica: str = "http://localhost:8000"

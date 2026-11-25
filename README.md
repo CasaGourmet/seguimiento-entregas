@@ -90,6 +90,21 @@ uvicorn seguimiento.api.main:app --reload
 | Deshacer todas las migraciones | `alembic downgrade base` |
 | Revisar vulnerabilidades | `pip-audit --no-deps --disable-pip -r requirements.txt -r requirements-dev.txt` |
 
+## Usuarios del panel (HU-01)
+
+Los usuarios se gestionan por comando; la contraseña se pide por teclado (mínimo 10 caracteres):
+
+```bash
+python -m seguimiento.usuarios crear <usuario>
+python -m seguimiento.usuarios desactivar <usuario>
+python -m seguimiento.usuarios cambiar-clave <usuario>
+```
+
+En local con Docker: `docker compose exec api python -m seguimiento.usuarios crear <usuario>`.
+En producción se corren desde la consola del servicio en Railway. Después de crear uno, entrar en
+`/login`. La sesión dura 12 horas; 5 intentos fallidos bloquean al usuario 15 minutos.
+La API del panel está en `/api/panel/...` y exige la sesión (y la cabecera `X-CSRF-Token` en los POST).
+
 ## Versiones fijas de las librerías
 
 `requirements.txt` (producción) y `requirements-dev.txt` (desarrollo) tienen las versiones exactas y se

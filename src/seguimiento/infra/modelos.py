@@ -103,6 +103,20 @@ class Usuario(Base):
     creado_en: Mapped[datetime] = mapped_column(FechaHoraUTC, server_default=_ahora())
 
 
+class SesionPanel(Base):
+    """Sesión abierta de un usuario del panel (HU-01). Se guarda el hash del token, no el token."""
+
+    __tablename__ = "sesion_panel"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario.id", ondelete="CASCADE"))
+    csrf: Mapped[str] = mapped_column(String(64))
+    creada_en: Mapped[datetime] = mapped_column(FechaHoraUTC)
+    vence_en: Mapped[datetime] = mapped_column(FechaHoraUTC)
+
+    __table_args__ = (Index("ix_sesion_panel_usuario_id", "usuario_id"),)
+
+
 class Importacion(Base):
     """Quién subió qué y cuándo. No guarda el archivo (RNF-23)."""
 

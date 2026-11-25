@@ -33,7 +33,7 @@ def uniques(nombre: str) -> set[frozenset[str]]:
     } | {frozenset(c.name for c in i.columns) for i in tabla(nombre).indexes if i.unique}
 
 
-def test_estan_las_siete_tablas_del_srs_16() -> None:
+def test_estan_las_tablas_del_srs_16_y_la_de_sesiones() -> None:
     assert set(Base.metadata.tables) == {
         "usuario",
         "importacion",
@@ -42,6 +42,7 @@ def test_estan_las_siete_tablas_del_srs_16() -> None:
         "parada",
         "evento",
         "link_acceso",
+        "sesion_panel",  # HU-01, no está en el SRS §16
     }
 
 

@@ -2,6 +2,8 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Response, status
 
+from seguimiento.api.acceso import exigir_sesion_api
+from seguimiento.api.acceso import router as acceso
 from seguimiento.api.links import panel as links_panel
 from seguimiento.api.links import repartidor as links_repartidor
 from seguimiento.api.logs import proteger_logs
@@ -9,8 +11,10 @@ from seguimiento.api.paradas import router as paradas
 from seguimiento.infra.db import base_disponible
 
 app = FastAPI(title="Seguimiento de entregas - Casa Gourmet", version="0.1.0")
-app.include_router(paradas)
-app.include_router(links_panel)
+app.include_router(acceso)
+# Toda la API del panel exige sesión (RF-01). La del repartidor entra por su link, sin sesión.
+app.include_router(paradas, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(links_panel, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(links_repartidor)
 proteger_logs()
 

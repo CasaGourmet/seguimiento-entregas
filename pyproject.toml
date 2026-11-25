@@ -10,6 +10,8 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "alembic>=1.14,<2",
     "pydantic-settings>=2.6,<3",
+    "argon2-cffi>=23.1,<26",  # hash de contraseñas Argon2id (RNF-16)
+    "python-multipart>=0.0.20,<1",  # formularios del login
 ]
 
 [project.optional-dependencies]

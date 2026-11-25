@@ -11,7 +11,16 @@ from tests.infra.alembic_util import configuracion_alembic
 
 pytestmark = pytest.mark.integracion
 
-TABLAS = {"usuario", "importacion", "ruta", "pedido", "parada", "evento", "link_acceso"}
+TABLAS = {
+    "usuario",
+    "importacion",
+    "ruta",
+    "pedido",
+    "parada",
+    "evento",
+    "link_acceso",
+    "sesion_panel",
+}
 
 
 def _tablas(url: str) -> set[str]:

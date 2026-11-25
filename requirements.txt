@@ -21,7 +21,7 @@ pydantic-core==2.50.5     # via pydantic
 pydantic-settings==2.16.3  # via seguimiento-entregas (pyproject.toml)
 python-dotenv==1.2.4      # via pydantic-settings, uvicorn
 python-multipart==0.0.34  # via seguimiento-entregas (pyproject.toml)
-pyyaml==6.0.3             # via uvicorn
+pyyaml==6.0.4             # via uvicorn
 sqlalchemy==2.1.9         # via alembic, seguimiento-entregas (pyproject.toml)
 starlette==1.10.0         # via fastapi
 typing-extensions==4.16.0  # via alembic, anyio, fastapi, opentelemetry-api, psycopg, pydantic, pydantic-core, pydantic-settings, sqlalchemy, starlette, typing-inspection

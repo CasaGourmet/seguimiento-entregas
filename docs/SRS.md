@@ -23,6 +23,7 @@
 | Versión | Fecha | Cambio |
 | 0.1 | 19/11/2026 | Primera versión, a partir de las decisiones Q1–Q40 de la entrevista de requisitos. |
 | 0.2 | 19/11/2026 | Se suman los dueños (Fede, Añu y Andrés) como interesados y aprobadores; Fede como referente del proyecto. |
+| 0.3 | 25/11/2026 | TT-10: corregir estado ya no pide motivo (RF-31, CU-10); el deshacer del repartidor tolera 30 s en el servidor y solo vale sobre su propia acción (CU-15); clave `id_accion` para reintentos sin duplicar (CU-17, §16). |
 
 ## 1. Introducción
 
@@ -355,7 +356,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-10 Corregir estado
 
-  - **FP:** desde el detalle de una parada, el usuario elige el estado correcto entre las transiciones permitidas por el panel (§10.2), escribe un motivo (obligatorio, mínimo 5 caracteres) y confirma. El sistema registra un evento de origen PANEL con el usuario.
+  - **FP:** desde el detalle de una parada, el usuario elige el estado correcto entre las transiciones permitidas por el panel (§10.2), y confirma, sin tener que escribir un motivo. El sistema registra un evento de origen PANEL con el usuario.
 
 #### CU-12 Cerrar ruta en tanda
 
@@ -380,11 +381,11 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-15 Deshacer última acción
 
-  - **FP:** dentro de los 2 minutos desde que el repartidor tocó el botón (según el reloj del celular), toca "Deshacer". Si la acción todavía no se envió, se borra de la cola. Si ya se envió, se envía un evento de deshacer y la parada vuelve a EN_CAMINO; RN-12 se recalcula.
+  - **FP:** dentro de los 2 minutos desde que el repartidor tocó el botón (según el reloj del celular), toca "Deshacer". Si la acción todavía no se envió, se borra de la cola. Si ya se envió, se envía un evento de deshacer y la parada vuelve a EN_CAMINO; RN-12 se recalcula. El servidor verifica el plazo con la hora del celular de las dos acciones (RN-20) y acepta hasta 30 segundos de tolerancia. El repartidor solo deshace su propia acción: si el panel ya corrigió el estado, el servidor la rechaza como conflicto (CU-17 FA-1). El panel corrige siempre, sin plazo (CU-10).
 
 #### CU-17 Sincronizar acciones pendientes
 
-  - **FP:** la app del repartidor envía las acciones en el orden en que se hicieron. Reintenta cada 30 segundos y en cuanto el celular recupera la conexión. Mientras haya acciones sin enviar, muestra "N pendientes de enviar".
+  - **FP:** la app del repartidor envía las acciones en el orden en que se hicieron. Reintenta cada 30 segundos y en cuanto el celular recupera la conexión. Mientras haya acciones sin enviar, muestra "N pendientes de enviar". Cada acción lleva una clave única (`id_accion`, un UUID que genera el celular): si el servidor la recibe repetida, por ejemplo porque se perdió la respuesta, no duplica el evento y responde que ya estaba aplicada.
   - **FA-1 (conflicto):** si el servidor rechaza una acción porque el estado ya cambió (por ejemplo, Alejo la corrigió desde el panel), la acción se descarta, el repartidor ve el estado del servidor y el panel muestra una alerta de conflicto.
 
 #### CU-18 Consultar seguimiento
@@ -434,7 +435,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 | ENTREGADA, NO_ENTREGADA | EN_CAMINO | Repartidor (≤ 2 min) / panel | CU-15, CU-10 |
 | PROGRAMADA, EN_CAMINO, LLEGANDO | QUITADA | Importación | CU-03 |
 | QUITADA | PROGRAMADA o EN_CAMINO | Importación | Vuelve a aparecer en una reimportación del mismo día |
-| ENTREGADA | NO_ENTREGADA, y al revés | Panel | CU-10 con motivo |
+| ENTREGADA | NO_ENTREGADA, y al revés | Panel | CU-10 |
 
 Cualquier otra transición la **rechaza** el servidor con un error explícito.
 
@@ -714,7 +715,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - **RF-31 — M — Corregir estado** con motivo obligatorio, solo con las transiciones de §10.2 (CU-10).
+  - **RF-31 — M — Corregir estado** sin motivo obligatorio, solo con las transiciones de §10.2 (CU-10). Si la corrección es a NO_ENTREGADA, lleva el motivo de CU-14.
 
 <!-- end list -->
 
@@ -927,7 +928,7 @@ Las reglas de lectura son RN-01 a RN-06. Si en el futuro cambia el formato del E
 
   - **Pedido** (identificado por comprobante) tiene una o más **Paradas** (una por cada vez que salió en una ruta).
   - **Ruta** (fecha + repartidor) contiene **Paradas** ordenadas.
-  - **Evento** es inmutable y pertenece a una Parada; de ahí sale su estado (§10.3).
+  - **Evento** es inmutable y pertenece a una Parada; de ahí sale su estado (§10.3). Si viene de una acción del celular, guarda su `id_accion` (único).
   - **LinkAcceso** da acceso a una Ruta (repartidor) o a una Parada (seguimiento).
   - **Importacion** registra quién subió qué y cuándo (sin guardar el archivo).
   - Los campos marcados \<\<purgable\>\> se borran según RN-18.

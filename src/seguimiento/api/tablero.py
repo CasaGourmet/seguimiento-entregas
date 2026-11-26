@@ -1,18 +1,26 @@
-"""Tablero del día (HU-03; SRS CU-04, RF-10, RF-11).
+"""Tablero del día y salida de ruta (HU-03, HU-04).
 
 La API vive en `/api/panel/tablero` detrás de la sesión (RF-01) y la pantalla en `/tablero`.
-La pantalla vuelve a pedir los datos cada 30 segundos sin recargar (RF-11, D8). Solo se lee:
-no cambia nada, así que no exige el token CSRF.
+La pantalla vuelve a pedir los datos cada 30 segundos (RF-11). Marcar la salida exige CSRF.
 """
 
 from datetime import date, time
 from html import escape
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import RedirectResponse
 
-from seguimiento.api.acceso import RelojDep, SesionDep, TokenDep, _pagina, _sesion_de
+from seguimiento.api.acceso import (
+    RelojDep,
+    SesionDep,
+    TokenDep,
+    _pagina,
+    _sesion_de,
+    exigir_sesion_api,
+)
+from seguimiento.dominio.entidades import OrigenEvento
+from seguimiento.dominio.recorrido import RutaYaSalio
 from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
     TEXTO_ESTADO,
@@ -22,12 +30,15 @@ from seguimiento.dominio.tablero import (
     texto_pago,
 )
 from seguimiento.dominio.tiempo import a_art
+from seguimiento.infra.modelos import Usuario
+from seguimiento.infra.servicio_recorrido import salir_ruta
 from seguimiento.infra.servicio_tablero import ParadaDelDia, RutaDelDia, tablero_del_dia
 
 router = APIRouter(prefix="/api/panel/tablero", tags=["tablero"])
 pagina = APIRouter(tags=["tablero"])
 
 _TEXTO_RUTA = {"PROGRAMADA": "Sin salir", "EN_CAMINO": "En camino", "CERRADA": "Cerrada"}
+UsuarioDep = Annotated[Usuario, Depends(exigir_sesion_api)]
 
 
 def _hora(valor: time | None) -> str | None:
@@ -89,6 +100,20 @@ def get_tablero(
     }
 
 
+@router.post("/rutas/{ruta_id}/salida", status_code=status.HTTP_204_NO_CONTENT)
+def post_salida(ruta_id: int, sesion: SesionDep, ahora: RelojDep, usuario: UsuarioDep) -> None:
+    """Registra la salida manual y sus eventos en una sola transacción (CU-05)."""
+    try:
+        salir_ruta(sesion, ruta_id, OrigenEvento.PANEL, ahora, usuario_id=usuario.id)
+        sesion.commit()
+    except LookupError as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except RutaYaSalio as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+
+
 _PAGINA = """<h1>Tablero del día</h1>
 <p><a href="/">Volver al panel</a></p>
 <div class="barra">
@@ -98,6 +123,7 @@ _PAGINA = """<h1>Tablero del día</h1>
 <span id="estado" role="status" aria-live="polite"></span>
 </div>
 <div id="aviso-error" class="error" hidden></div>
+<div id="aviso-salida" class="error" role="alert" hidden></div>
 <div id="rutas"></div>
 <style>
 body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
@@ -108,6 +134,7 @@ body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
 section{margin:.8rem 0;border:1px solid #ccc;border-radius:4px}
 section h2{margin:0;padding:.4rem .6rem;background:#f1f1f1;font-size:1.05rem}
 section p{margin:.3rem .6rem}
+section button{margin:.3rem .6rem;padding:.35rem .8rem}
 table{border-collapse:collapse;width:100%;font-size:.88rem}
 th,td{border-top:1px solid #ddd;padding:.2rem .45rem;text-align:left;white-space:nowrap}
 th{background:#fafafa}
@@ -119,6 +146,8 @@ th{background:#fafafa}
 <script>
 const $ = (id) => document.getElementById(id);
 const hoy = document.body.dataset.hoy;
+const csrf = document.querySelector('meta[name="csrf-token"]').content;
+const salidasPendientes = new Set();
 function el(tag, texto, clase) {
   const e = document.createElement(tag);
   if (texto !== undefined && texto !== null) e.textContent = texto;
@@ -130,6 +159,32 @@ function fila(celdas) {
   celdas.forEach(([texto, clase]) => f.appendChild(el('td', texto, clase)));
   return f;
 }
+async function marcarSalida(ruta, boton) {
+  if (!window.confirm(`¿Confirmás que salió la ruta de ${ruta.repartidor}?`)) return;
+  const aviso = $('aviso-salida');
+  aviso.hidden = true;
+  salidasPendientes.add(ruta.id);
+  boton.disabled = true;
+  try {
+    const respuesta = await fetch(`/api/panel/tablero/rutas/${ruta.id}/salida`, {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf },
+    });
+    if (respuesta.status === 401) { location.href = '/login'; return; }
+    if (!respuesta.ok && respuesta.status !== 409) throw new Error();
+    await cargar();
+    if (respuesta.status === 409) {
+      aviso.textContent = 'La salida de esta ruta ya estaba registrada.';
+      aviso.hidden = false;
+    }
+  } catch (e) {
+    aviso.textContent = 'No se pudo confirmar la salida. Revisá el estado antes de reintentar.';
+    aviso.hidden = false;
+  } finally {
+    salidasPendientes.delete(ruta.id);
+    const actual = document.querySelector(`button[data-salida-ruta="${ruta.id}"]`);
+    if (actual) actual.disabled = false;
+  }
+}
 function dibujarRuta(r) {
   const s = el('section');
   const salida = r.salida ? `salida ${r.salida}` : 'sin hora de salida';
@@ -137,6 +192,14 @@ function dibujarRuta(r) {
   s.appendChild(el('h2', `${r.repartidor} · ${salida}${lugar} · ${r.estado_texto}`));
   s.appendChild(el('p', `${r.total} paradas: ${r.resumen}`));
   if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
+  if (r.estado === 'PROGRAMADA') {
+    const boton = el('button', 'Salió');
+    boton.type = 'button';
+    boton.dataset.salidaRuta = r.id;
+    boton.disabled = salidasPendientes.has(r.id);
+    boton.addEventListener('click', () => marcarSalida(r, boton));
+    s.appendChild(boton);
+  }
   const t = el('table');
   const cab = el('tr');
   ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago / cobro', 'Aviso']
@@ -162,22 +225,22 @@ function dibujar(d) {
   d.rutas.forEach((r) => caja.appendChild(dibujarRuta(r)));
   $('estado').textContent = `${d.fecha_texto} · actualizado ${d.actualizado}`;
 }
-let pidiendo = false;
+let ultimaCarga = 0;
 async function cargar() {
-  if (pidiendo) return;
-  pidiendo = true;
+  const carga = ++ultimaCarga;
   try {
     const r = await fetch('/api/panel/tablero?fecha=' + encodeURIComponent($('fecha').value),
       { headers: { Accept: 'application/json' }, cache: 'no-store' });
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error(String(r.status));
-    dibujar(await r.json());
+    const datos = await r.json();
+    if (carga !== ultimaCarga) return;
+    dibujar(datos);
     $('aviso-error').hidden = true;
   } catch (e) {
+    if (carga !== ultimaCarga) return;
     $('aviso-error').textContent = 'No se pudo actualizar: se muestra lo último que se recibió.';
     $('aviso-error').hidden = false;
-  } finally {
-    pidiendo = false;
   }
 }
 const inicial = new URLSearchParams(location.search).get('fecha');
@@ -191,9 +254,14 @@ setInterval(cargar, 30000);
 
 @pagina.get("/tablero")
 def pantalla(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Response:
-    if _sesion_de(sesion, token, ahora) is None:
+    encontrada = _sesion_de(sesion, token, ahora)
+    if encontrada is None:
         return RedirectResponse("/login", status.HTTP_303_SEE_OTHER)
-    respuesta = _pagina("Tablero del día - Casa Gourmet", _PAGINA)
+    respuesta = _pagina(
+        "Tablero del día - Casa Gourmet",
+        _PAGINA,
+        extra_head=f'<meta name="csrf-token" content="{escape(encontrada[1].csrf)}">',
+    )
     # La fecha de hoy (Argentina) la fija el servidor: no depende del reloj de la PC.
     respuesta.body = respuesta.body.replace(
         b"<body>", f'<body data-hoy="{escape(a_art(ahora).date().isoformat())}">'.encode(), 1

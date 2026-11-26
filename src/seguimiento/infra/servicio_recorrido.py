@@ -111,11 +111,16 @@ def alta_parada(
 
 
 def salir_ruta(
-    sesion: Session, ruta_id: int, origen: OrigenEvento, recibido_en: datetime
+    sesion: Session,
+    ruta_id: int,
+    origen: OrigenEvento,
+    recibido_en: datetime,
+    *,
+    usuario_id: int | None = None,
 ) -> list[Evento]:
     """CU-05: la ruta sale; las paradas pasan a EN_CAMINO y la primera a LLEGANDO."""
     ruta, recorrido = _cargar(sesion, ruta_id)
-    nuevos = recorrido.salir(origen, recibido_en)
+    nuevos = recorrido.salir(origen, recibido_en, usuario_id=usuario_id)
     return _guardar(sesion, ruta, recorrido, nuevos)
 
 

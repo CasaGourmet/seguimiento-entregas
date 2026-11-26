@@ -11,14 +11,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
 from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago, OrigenEvento
 from seguimiento.infra.db import get_session
-from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta, Usuario
 from seguimiento.infra.servicio_acceso import crear_usuario
 from seguimiento.infra.servicio_recorrido import alta_parada, cambiar_estado, salir_ruta
 
@@ -50,6 +50,88 @@ def entrar(cliente: TestClient) -> None:
     csrf = re.search(r'name="csrf" value="([^"]+)"', pagina.text).group(1)  # type: ignore[union-attr]
     r = cliente.post("/login", data={"usuario": "maria", "clave": CLAVE, "csrf": csrf})
     assert r.status_code == 303
+
+
+def csrf_tablero(cliente: TestClient) -> dict[str, str]:
+    pagina = cliente.get("/tablero")
+    token = re.search(r'name="csrf-token" content="([^"]+)"', pagina.text)
+    assert token is not None
+    return {"X-CSRF-Token": token.group(1)}
+
+
+@pytest.fixture
+def ruta_para_salir(engine: Engine) -> tuple[int, dict[int, int]]:
+    with Session(engine) as s:
+        ruta = Ruta(fecha=DIA, repartidor="Repartidor Ficticio")
+        s.add(ruta)
+        s.flush()
+        paradas = {}
+        # El orden de creación es distinto del orden de la hoja y falta el 1.
+        for orden in (4, 2):
+            pedido = Pedido(comprobante=f"FB0010-{next(_NUMEROS):08d}")
+            s.add(pedido)
+            s.flush()
+            paradas[orden] = alta_parada(s, ruta.id, pedido.id, orden, AHORA).id
+        ruta_id = ruta.id
+        s.commit()
+    return ruta_id, paradas
+
+
+def test_salida_manual_registra_eventos_y_respeta_el_menor_orden_guardado(
+    cliente: TestClient, engine: Engine, ruta_para_salir: tuple[int, dict[int, int]]
+) -> None:
+    ruta_id, paradas = ruta_para_salir
+    url = f"/api/panel/tablero/rutas/{ruta_id}/salida"
+    entrar(cliente)
+    headers = csrf_tablero(cliente)
+
+    assert cliente.post(url, headers=headers).status_code == 204
+    ruta = cliente.get("/api/panel/tablero").json()["rutas"][0]
+    assert ruta["estado"] == "EN_CAMINO"
+    assert [(p["orden"], p["estado"]) for p in ruta["paradas"]] == [
+        (2, "LLEGANDO"),
+        (4, "EN_CAMINO"),
+    ]
+
+    assert cliente.post(url, headers=headers).status_code == 409
+    with Session(engine) as s:
+        usuario = s.scalars(select(Usuario).where(Usuario.username == "maria")).one()
+        eventos = s.scalars(select(Evento).order_by(Evento.id)).all()
+        assert [(e.parada_id, e.estado_nuevo.value) for e in eventos[:2]] == [
+            (paradas[4], "PROGRAMADA"),
+            (paradas[2], "PROGRAMADA"),
+        ]
+        assert [
+            (
+                e.parada_id,
+                e.estado_anterior.value,
+                e.estado_nuevo.value,
+                e.origen.value,
+                e.usuario_id,
+            )
+            for e in eventos[2:]
+        ] == [
+            (paradas[2], "PROGRAMADA", "EN_CAMINO", "PANEL", usuario.id),
+            (paradas[4], "PROGRAMADA", "EN_CAMINO", "PANEL", usuario.id),
+            (paradas[2], "EN_CAMINO", "LLEGANDO", "AUTOMATICO", None),
+        ]
+
+
+def test_salida_manual_exige_sesion_y_proteccion_csrf(
+    cliente: TestClient, ruta_para_salir: tuple[int, dict[int, int]]
+) -> None:
+    ruta_id, _ = ruta_para_salir
+    url = f"/api/panel/tablero/rutas/{ruta_id}/salida"
+    assert cliente.post(url).status_code == 401
+    entrar(cliente)
+    assert cliente.post(url).status_code == 403
+    assert cliente.get("/api/panel/tablero").json()["rutas"][0]["estado"] == "PROGRAMADA"
+
+
+def test_marcar_salida_de_una_ruta_inexistente_da_404(cliente: TestClient) -> None:
+    entrar(cliente)
+    r = cliente.post("/api/panel/tablero/rutas/999/salida", headers=csrf_tablero(cliente))
+    assert r.status_code == 404
 
 
 def crear_ruta(

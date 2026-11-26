@@ -158,6 +158,7 @@ def portada(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Respo
         "Panel - Casa Gourmet",
         f"""<h1>Casa Gourmet</h1>
 <p>Hola, {escape(usuario.username)}.</p>
+<p><a href="/importar">Importar hoja de ruta</a></p>
 <form method="post" action="/logout">
 <input type="hidden" name="csrf" value="{escape(fila.csrf)}">
 <button type="submit">Cerrar sesión</button>

@@ -4,6 +4,8 @@ from fastapi import Depends, FastAPI, Response, status
 
 from seguimiento.api.acceso import exigir_sesion_api
 from seguimiento.api.acceso import router as acceso
+from seguimiento.api.importacion import pagina as importacion_pagina
+from seguimiento.api.importacion import router as importacion
 from seguimiento.api.links import panel as links_panel
 from seguimiento.api.links import repartidor as links_repartidor
 from seguimiento.api.logs import proteger_logs
@@ -15,6 +17,8 @@ app.include_router(acceso)
 # Toda la API del panel exige sesión (RF-01). La del repartidor entra por su link, sin sesión.
 app.include_router(paradas, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(links_panel, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(importacion, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(importacion_pagina)  # la pantalla redirige al login si no hay sesión
 app.include_router(links_repartidor)
 proteger_logs()
 

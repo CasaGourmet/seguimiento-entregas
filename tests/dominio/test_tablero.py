@@ -3,7 +3,14 @@
 import pytest
 
 from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago
-from seguimiento.dominio.tablero import EstadoAviso, estado_aviso, resumen_estados, texto_pago
+from seguimiento.dominio.tablero import (
+    EstadoAviso,
+    estado_aviso,
+    ordenes_faltantes,
+    resumen_estados,
+    texto_ordenes_faltantes,
+    texto_pago,
+)
 
 
 def test_resumen_del_ejemplo_del_srs() -> None:
@@ -56,3 +63,22 @@ def test_texto_de_pago_y_cobro() -> None:
     assert texto_pago(FormaPago.TRANSFERENCIA, Cobro.NO_APLICA) == "Transferencia"
     assert texto_pago(FormaPago.ABONADO, Cobro.NO_APLICA) == "Abonado"
     assert texto_pago(FormaPago.SIN_DATO, Cobro.NO_APLICA) == "Sin dato"
+
+
+def test_ordenes_faltantes() -> None:
+    assert ordenes_faltantes([2, 3, 4]) == [1]  # el 1 era un trámite y no se cargó
+    assert ordenes_faltantes([1, 2, 5, 7]) == [3, 4, 6]
+    assert ordenes_faltantes([1, 2, 3]) == []
+    assert ordenes_faltantes([0, 1, 2]) == []  # el 0 (viaje previo) no cuenta
+    assert ordenes_faltantes([0, 2]) == [1]
+    assert ordenes_faltantes([]) == []
+    assert ordenes_faltantes([0]) == []
+
+
+def test_texto_de_ordenes_faltantes() -> None:
+    assert texto_ordenes_faltantes([]) is None
+    assert texto_ordenes_faltantes([1]) == "Falta el orden 1 en la hoja: no es un pedido"
+    assert texto_ordenes_faltantes([1, 4]) == "Faltan los órdenes 1 y 4 en la hoja: no son pedidos"
+    assert texto_ordenes_faltantes([1, 4, 6]) == (
+        "Faltan los órdenes 1, 4 y 6 en la hoja: no son pedidos"
+    )

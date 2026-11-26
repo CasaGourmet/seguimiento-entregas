@@ -213,3 +213,21 @@ def test_tiempo_de_respuesta_con_100_paradas(cliente: TestClient, engine: Engine
     assert sum(len(x["paradas"]) for x in r.json()["rutas"]) == 100
     p95 = statistics.quantiles(tiempos, n=20)[-1]
     assert p95 <= 0.5, f"p95 = {p95:.3f} s"
+
+
+def test_aviso_cuando_la_numeracion_tiene_huecos(cliente: TestClient, engine: Engine) -> None:
+    """La hoja trae un trámite con orden 1 que no se carga: el tablero lo avisa."""
+    with Session(engine) as s:
+        ruta = crear_ruta(s, DIA, "Sergio", [{"telefono": f"11{i:08d}"} for i in range(1, 5)])
+        crear_ruta(s, DIA, "Bruno", [{"telefono": "1100000009"}])
+        s.flush()
+        for p in s.query(Parada).filter_by(ruta_id=ruta.id).order_by(Parada.orden.desc()):
+            p.orden += 1  # quedan 2, 3, 4, 5: falta el 1
+            s.flush()
+        s.commit()
+    entrar(cliente)
+    rutas = {r["repartidor"]: r for r in cliente.get("/api/panel/tablero").json()["rutas"]}
+    assert rutas["Sergio"]["ordenes_faltantes"] == [1]
+    assert rutas["Sergio"]["aviso_ordenes"] == "Falta el orden 1 en la hoja: no es un pedido"
+    assert rutas["Bruno"]["ordenes_faltantes"] == []
+    assert rutas["Bruno"]["aviso_ordenes"] is None

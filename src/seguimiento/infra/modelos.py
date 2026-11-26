@@ -186,7 +186,8 @@ class Parada(Base):
     __table_args__ = (
         UniqueConstraint("ruta_id", "orden", name="uq_parada_ruta_orden"),
         UniqueConstraint("ruta_id", "pedido_id", name="uq_parada_ruta_pedido"),
-        CheckConstraint("orden >= 1", name="orden_positivo"),
+        # 0 = viaje previo antes de salir (hoja real del 24/11); desde la migración 0005.
+        CheckConstraint("orden >= 0", name="orden_no_negativo"),
         Index("ix_parada_pedido_id", "pedido_id"),
     )
 

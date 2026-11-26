@@ -25,6 +25,7 @@
 | 0.2 | 19/11/2026 | Se suman los dueños (Fede, Añu y Andrés) como interesados y aprobadores; Fede como referente del proyecto. |
 | 0.3 | 25/11/2026 | TT-10: corregir estado ya no pide motivo (RF-31, CU-10); el deshacer del repartidor tolera 30 s en el servidor y solo vale sobre su propia acción (CU-15); clave `id_accion` para reintentos sin duplicar (CU-17, §16). |
 | 0.4 | 26/11/2026 | HU-02b: el importador acepta las variantes reales de la hoja de ruta (19 a 26/11). Se ignoran con aviso las solapas que no son una ruta (RN-01); título flexible, con salida y cantidad de entregas opcionales (RN-02); "Dirección" vale como "Dirección para entrega" (RN-03); Orden 0 permitido para un viaje previo y las filas sin comprobante se saltean con advertencia (RN-04 a RN-06). |
+| 0.5 | 26/11/2026 | HU-04: al registrar la salida, la primera parada abierta es la de menor orden guardado (CU-05, RN-12, RF-12). Se documentan los eventos de salida manual y automática, y la nota de no entrega pasa a ser un campo purgable de la parada (RF-13, RN-18). |
 
 ## 1. Introducción
 
@@ -312,8 +313,8 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-05 Marcar salida de ruta
 
-  - **FP:** el usuario toca "Salió" en una ruta PROGRAMADA y confirma. El sistema pasa la ruta a EN_CAMINO, sus paradas PROGRAMADA a EN_CAMINO, y aplica RN-12 (la primera parada abierta pasa a LLEGANDO).
-  - **FA-1 (salida automática):** si la ruta está PROGRAMADA y llega la primera acción del repartidor (CU-13 o CU-14), el sistema marca la salida antes de aplicar la acción, con evento de origen AUTOMATICO, y el panel lo indica.
+  - **FP:** el usuario autenticado toca "Salió" en una ruta PROGRAMADA y confirma. El sistema pasa la ruta a EN_CAMINO y registra el paso de sus paradas PROGRAMADA a EN_CAMINO con origen PANEL y el usuario que confirmó. Aplica RN-12 con un evento AUTOMATICO para la parada que pasa a LLEGANDO. Una salida ya registrada no se puede repetir.
+  - **FA-1 (salida automática):** si la ruta está PROGRAMADA y llega la primera acción válida del repartidor (CU-13 o CU-14), el sistema registra la salida con origen AUTOMATICO antes de aplicar la acción. Guarda ambas operaciones en una sola transacción. El panel indica que la salida fue automática.
 
 #### CU-06 Generar link del repartidor
 
@@ -460,13 +461,13 @@ Cada cambio de estado genera un **Evento** inmutable (§16). El estado de una pa
 | **RN-09** | **Teléfono válido.** Se quitan los caracteres que no son dígitos. Si empieza con 54, se quita; si después empieza con 9, se quita; si empieza con 0, se quita; si contiene 15 justo después de un código de área de 2 a 4 dígitos y el total es de 12 dígitos, se quita ese 15. El resultado debe tener **exactamente 10 dígitos**. Para WhatsApp se usa 549 + esos 10 dígitos. |
 | **RN-10** | **Franja.** Con hora aproximada h: inicio = h − 30 min y fin = h + 90 min, cada uno redondeado al múltiplo de 30 minutos más cercano (los empates, hacia arriba). Ejemplo: 10:50 → 10:30 a 12:30. Sin hora aproximada, la franja es "durante el día". |
 | **RN-11** | **Restricciones horarias del comentario** ("antes de 12 hs") **no** modifican la franja; solo se le muestran al repartidor. |
-| **RN-12** | **Próxima parada (LLEGANDO).** En cada ruta EN_CAMINO hay como máximo una parada LLEGANDO. (a) Al marcar la salida, pasa a LLEGANDO la primera parada abierta (EN_CAMINO) según orden. (b) Cuando una parada de orden k pasa a ENTREGADA o NO_ENTREGADA, pasa a LLEGANDO la primera parada abierta con orden \\\> k; si no hay, la primera abierta con orden \\\< k; si no queda ninguna, ninguna. Si había otra parada LLEGANDO, vuelve a EN_CAMINO. (c) Si se deshace una acción, se recalcula con la misma regla tomando como k la última parada cerrada de la ruta. |
+| **RN-12** | **Próxima parada (LLEGANDO).** En cada ruta EN_CAMINO hay como máximo una parada LLEGANDO. (a) Al marcar la salida, pasa a LLEGANDO la parada abierta (EN_CAMINO) de menor orden guardado. Puede ser orden 0 si se guardó, y los huecos de numeración no afectan la elección. (b) Cuando una parada de orden k pasa a ENTREGADA o NO_ENTREGADA, pasa a LLEGANDO la primera parada abierta con orden mayor que k. Si no hay, se elige la primera abierta con orden menor que k. Si no queda ninguna abierta, no queda ninguna LLEGANDO. Si había otra parada LLEGANDO, vuelve a EN_CAMINO. (c) Si se deshace una acción, se recalcula con la misma regla tomando como k la última parada cerrada de la ruta. |
 | **RN-13** | **Cobro.** Solo las paradas EFECTIVO tienen cobro (SI / NO / SIN_DATO); las demás, NO_APLICA. Si el repartidor marca "Entregado" en una parada EFECTIVO, tiene que contestar "¿Cobraste?". Si la marca el panel, el cobro queda SIN_DATO y se puede editar. |
 | **RN-14** | **Página del cliente.** Muestra: logo y nombre de Casa Gourmet, comprobante, **localidad** (el texto después del último " - " de la dirección; si no hay, se omite), fecha, estado según §10.1, franja y hora de la última actualización. **No muestra** nombre, dirección completa, teléfono, motivo de no entrega, nombre del repartidor ni datos de otros pedidos. |
 | **RN-15** | **Links.** Token aleatorio de al menos 128 bits, en base64url. **Repartidor:** vence a las 23:59:59 ART de la fecha de la ruta, o antes si se regenera. **Seguimiento:** se crea al enviar el primer aviso y vence 3 días después de que la parada llegue a ENTREGADA, NO_ENTREGADA o QUITADA; si la parada vuelve a abrirse, el vencimiento se anula. Un link vencido o revocado responde como "no disponible" (CU-18 FA-1). |
 | **RN-16** | **Texto del aviso** (aprobado por Alejo el 19/11/2026): ¡Hola {nombre}\\\! Tu pedido de Casa Gourmet ya salió ð Llega hoy {franja}. Podés seguirlo acá: {link}. {nombre} = razón social sin el prefijo "Particular ". {franja} = "entre las HH:MM y las HH:MM" o "durante el día". |
 | **RN-17** | **Texto para el repartidor:** Hola {repartidor}, esta es tu ruta de hoy ({N} entregas): {link}. Tocá Entregado o No pude en cada parada. Si te quedás sin señal, igual funciona. |
-| **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran de la parada: dirección y comentario; y del pedido, si no tiene paradas más nuevas: nombre y teléfono. Se conservan: comprobante, localidad, fechas, horas, estados, eventos (sin datos personales en datos), forma de pago y cobro. |
+| **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran la dirección, el comentario y la nota de no entrega de la parada. Si el pedido no tiene paradas más nuevas, también se borran su nombre y teléfono. Se conservan comprobante, localidad, fechas, horas, estados, eventos (sin datos personales), forma de pago y cobro. |
 | **RN-19** | **Hora oficial.** Todas las fechas y horas se guardan en UTC y se muestran en ART, en formato 24 h y dd/mm/aaaa. |
 | **RN-20** | **Hora de un evento del repartidor.** Se usa la hora del celular (ocurrido_en) si cae entre las 00:00 ART del día de la ruta y la hora de recepción en el servidor; si no, se usa la hora de recepción. Las dos se guardan. |
 
@@ -568,7 +569,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - CA: después de "Salió", todas las paradas PROGRAMADA de la ruta están EN_CAMINO y la de orden 1 está LLEGANDO.
+  - CA: al confirmar "Salió", la parada abierta de menor orden guardado queda LLEGANDO y las demás que estaban PROGRAMADA quedan EN_CAMINO. Con órdenes 2 y 4, la 2 queda LLEGANDO. Una segunda confirmación no genera eventos adicionales.
 
 <!-- end list -->
 
@@ -576,7 +577,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - CA: si la ruta está PROGRAMADA y el repartidor marca la parada 1 como entregada, la ruta queda EN_CAMINO con un evento AUTOMATICO, y la parada 1 queda ENTREGADA.
+  - CA: si la ruta está PROGRAMADA y el repartidor registra la entrega o la no entrega de una parada, los eventos de salida AUTOMATICO se registran antes del resultado de origen REPARTIDOR. El panel indica "Salida registrada automáticamente". Si se rechaza la acción, la ruta sigue PROGRAMADA.
 
 <!-- end list -->
 

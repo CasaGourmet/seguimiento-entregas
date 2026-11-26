@@ -1,0 +1,58 @@
+"""HU-03: textos y estados del tablero del día (funciones puras)."""
+
+import pytest
+
+from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago
+from seguimiento.dominio.tablero import EstadoAviso, estado_aviso, resumen_estados, texto_pago
+
+
+def test_resumen_del_ejemplo_del_srs() -> None:
+    conteo = {
+        EstadoParada.ENTREGADA: 3,
+        EstadoParada.LLEGANDO: 1,
+        EstadoParada.EN_CAMINO: 22,
+    }
+    assert resumen_estados(conteo) == "3 entregadas, 1 llegando, 22 en camino"
+
+
+def test_resumen_singular_y_sin_ceros() -> None:
+    conteo = {
+        EstadoParada.ENTREGADA: 1,
+        EstadoParada.NO_ENTREGADA: 1,
+        EstadoParada.PROGRAMADA: 1,
+        EstadoParada.QUITADA: 2,
+        EstadoParada.EN_CAMINO: 0,
+    }
+    assert resumen_estados(conteo) == ("1 entregada, 1 no entregada, 1 programada, 2 quitadas")
+
+
+def test_resumen_sin_paradas() -> None:
+    assert resumen_estados({}) == "Sin paradas"
+
+
+@pytest.mark.parametrize(
+    ("tiene_telefono", "activo", "enviado", "esperado"),
+    [
+        (False, False, False, EstadoAviso.SIN_TELEFONO),
+        (False, True, False, EstadoAviso.SIN_TELEFONO),
+        (False, True, True, EstadoAviso.SIN_TELEFONO),
+        (True, True, False, EstadoAviso.PENDIENTE),
+        (True, False, False, EstadoAviso.DESACTIVADO),
+        (True, True, True, EstadoAviso.ENVIADO),
+        (True, False, True, EstadoAviso.ENVIADO),
+    ],
+)
+def test_estado_del_aviso(
+    tiene_telefono: bool, activo: bool, enviado: bool, esperado: EstadoAviso
+) -> None:
+    resultado = estado_aviso(tiene_telefono=tiene_telefono, aviso_activo=activo, enviado=enviado)
+    assert resultado is esperado
+
+
+def test_texto_de_pago_y_cobro() -> None:
+    assert texto_pago(FormaPago.EFECTIVO, Cobro.SI) == "Efectivo · cobrado"
+    assert texto_pago(FormaPago.EFECTIVO, Cobro.NO) == "Efectivo · no cobrado"
+    assert texto_pago(FormaPago.EFECTIVO, Cobro.SIN_DATO) == "Efectivo · cobro sin dato"
+    assert texto_pago(FormaPago.TRANSFERENCIA, Cobro.NO_APLICA) == "Transferencia"
+    assert texto_pago(FormaPago.ABONADO, Cobro.NO_APLICA) == "Abonado"
+    assert texto_pago(FormaPago.SIN_DATO, Cobro.NO_APLICA) == "Sin dato"

@@ -10,6 +10,8 @@ from seguimiento.api.links import panel as links_panel
 from seguimiento.api.links import repartidor as links_repartidor
 from seguimiento.api.logs import proteger_logs
 from seguimiento.api.paradas import router as paradas
+from seguimiento.api.tablero import pagina as tablero_pagina
+from seguimiento.api.tablero import router as tablero
 from seguimiento.infra.db import base_disponible
 
 app = FastAPI(title="Seguimiento de entregas - Casa Gourmet", version="0.1.0")
@@ -19,6 +21,8 @@ app.include_router(paradas, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(links_panel, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion_pagina)  # la pantalla redirige al login si no hay sesión
+app.include_router(tablero, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(tablero_pagina)  # idem: sin sesión redirige al login
 app.include_router(links_repartidor)
 proteger_logs()
 

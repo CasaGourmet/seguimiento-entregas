@@ -1,0 +1,215 @@
+"""HU-03: tablero del día por la API y la pantalla, con sesión real y Postgres real."""
+
+import re
+import statistics
+import time
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from datetime import time as hora
+from itertools import count
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from seguimiento.api.acceso import reloj
+from seguimiento.api.main import app
+from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago, OrigenEvento
+from seguimiento.infra.db import get_session
+from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.servicio_acceso import crear_usuario
+from seguimiento.infra.servicio_recorrido import alta_parada, cambiar_estado, salir_ruta
+
+pytestmark = pytest.mark.integracion
+
+CLAVE = "clave-ficticia-1"
+_NUMEROS = count(1)  # comprobantes ficticios únicos
+DIA = date(2026, 11, 19)
+AHORA = datetime(2026, 11, 19, 12, 30, 15, tzinfo=UTC)  # 09:30:15 ART del 19/11
+
+
+@pytest.fixture
+def cliente(engine: Engine) -> Iterator[TestClient]:
+    def sesion() -> Iterator[Session]:
+        with Session(engine) as s:
+            yield s
+
+    with Session(engine) as s:
+        crear_usuario(s, "maria", CLAVE)
+        s.commit()
+    app.dependency_overrides[get_session] = sesion
+    app.dependency_overrides[reloj] = lambda: AHORA
+    yield TestClient(app, base_url="https://testserver", follow_redirects=False)
+    app.dependency_overrides.clear()
+
+
+def entrar(cliente: TestClient) -> None:
+    pagina = cliente.get("/login")
+    csrf = re.search(r'name="csrf" value="([^"]+)"', pagina.text).group(1)  # type: ignore[union-attr]
+    r = cliente.post("/login", data={"usuario": "maria", "clave": CLAVE, "csrf": csrf})
+    assert r.status_code == 303
+
+
+def crear_ruta(
+    s: Session,
+    fecha: date,
+    repartidor: str,
+    clientes: list[dict[str, Any]],
+    salida: hora | None = None,
+) -> Ruta:
+    ruta = Ruta(fecha=fecha, repartidor=repartidor, hora_salida=salida, lugar_salida="Fábrica")
+    s.add(ruta)
+    s.flush()
+    for orden, datos in enumerate(clientes, start=1):
+        pedido = Pedido(
+            comprobante=f"FB0010-{next(_NUMEROS):08d}",
+            nombre=datos.get("nombre", f"Cliente Ficticio {orden}"),
+            telefono=datos.get("telefono"),
+        )
+        s.add(pedido)
+        s.flush()
+        parada = alta_parada(s, ruta.id, pedido.id, orden, AHORA)
+        parada.localidad = datos.get("localidad", "Ciudad Ficticia")
+        parada.hora_aprox = datos.get("hora")
+        parada.forma_pago = datos.get("pago", FormaPago.TRANSFERENCIA)
+        parada.cobro = datos.get("cobro", Cobro.NO_APLICA)
+        parada.aviso_activo = datos.get("aviso", datos.get("telefono") is not None)
+    return ruta
+
+
+def test_sin_sesion_no_hay_tablero(cliente: TestClient) -> None:
+    assert cliente.get("/api/panel/tablero").status_code == 401
+    r = cliente.get("/tablero")
+    assert (r.status_code, r.headers["location"]) == (303, "/login")
+
+
+def test_la_pantalla_carga_con_sesion_y_esta_en_la_portada(cliente: TestClient) -> None:
+    entrar(cliente)
+    assert 'href="/tablero"' in cliente.get("/").text
+    r = cliente.get("/tablero")
+    assert r.status_code == 200
+    assert 'data-hoy="2026-11-19"' in r.text  # hoy en Argentina, no el reloj de la PC
+    assert "setInterval(cargar, 30000)" in r.text  # RF-11
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_dia_sin_rutas(cliente: TestClient) -> None:
+    entrar(cliente)
+    r = cliente.get("/api/panel/tablero")
+    assert r.status_code == 200
+    assert r.json() == {
+        "fecha": "2026-11-19",
+        "fecha_texto": "19/11/2026",
+        "es_hoy": True,
+        "actualizado": "09:30:15",
+        "rutas": [],
+    }
+
+
+def test_fecha_invalida_se_rechaza(cliente: TestClient) -> None:
+    entrar(cliente)
+    assert cliente.get("/api/panel/tablero?fecha=ayer").status_code == 422
+
+
+def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> None:
+    with Session(engine) as s:
+        sergio = crear_ruta(
+            s,
+            DIA,
+            "Sergio",
+            [
+                {"nombre": "Ana Ficticia", "telefono": "1100000001", "hora": hora(9, 55)},
+                {"telefono": "1100000002", "aviso": False},  # desactivado a mano
+                {"pago": FormaPago.EFECTIVO, "cobro": Cobro.SIN_DATO},  # sin teléfono
+                {"telefono": "1100000004", "pago": FormaPago.ABONADO},
+            ],
+            salida=hora(9, 30),
+        )
+        crear_ruta(s, DIA, "Bruno", [{"telefono": "1100000005"}], salida=hora(8, 0))
+        crear_ruta(s, date(2026, 11, 20), "Otro Dia", [{"telefono": "1100000006"}])
+        s.flush()
+        salir_ruta(s, sergio.id, OrigenEvento.PANEL, AHORA)
+        primera = s.query(Parada).filter_by(ruta_id=sergio.id, orden=1).one().id
+        cambiar_estado(s, primera, EstadoParada.ENTREGADA, OrigenEvento.PANEL, AHORA)
+        s.commit()
+    entrar(cliente)
+
+    datos = cliente.get("/api/panel/tablero?fecha=2026-11-19").json()
+    assert datos["es_hoy"] is True
+    assert [r["repartidor"] for r in datos["rutas"]] == ["Bruno", "Sergio"]  # sale antes, primero
+    bruno, sergio_json = datos["rutas"]
+    assert bruno["estado"] == "PROGRAMADA"
+    assert bruno["estado_texto"] == "Sin salir"
+    assert sergio_json["salida"] == "09:30"
+    assert sergio_json["lugar_salida"] == "Fábrica"
+    assert sergio_json["estado"] == "EN_CAMINO"
+    assert sergio_json["total"] == 4
+    assert sergio_json["conteo"] == {"ENTREGADA": 1, "LLEGANDO": 1, "EN_CAMINO": 2}
+    assert sergio_json["resumen"] == "1 entregada, 1 llegando, 2 en camino"
+
+    paradas = sergio_json["paradas"]
+    assert [p["orden"] for p in paradas] == [1, 2, 3, 4]
+    assert paradas[0] | {"id": 0} == {
+        "id": 0,
+        "orden": 1,
+        "hora": "09:55",
+        "cliente": "Ana Ficticia",
+        "localidad": "Ciudad Ficticia",
+        "estado": "ENTREGADA",
+        "estado_texto": "Entregada",
+        "pago": "Transferencia",
+        "aviso": "PENDIENTE",
+        "aviso_texto": "Pendiente",
+        "reprogramado": False,
+    }
+    avisos = [p["aviso"] for p in paradas]
+    assert avisos == ["PENDIENTE", "DESACTIVADO", "SIN_TELEFONO", "PENDIENTE"]
+    assert paradas[1]["estado"] == "LLEGANDO"
+    assert paradas[2]["pago"] == "Efectivo · cobro sin dato"
+    assert paradas[3]["pago"] == "Abonado"
+    assert paradas[3]["hora"] is None
+
+
+def test_otra_fecha_y_el_dia_de_hoy_por_defecto(cliente: TestClient, engine: Engine) -> None:
+    with Session(engine) as s:
+        crear_ruta(s, date(2026, 11, 18), "Ayer", [{"telefono": "1100000001"}])
+        crear_ruta(s, DIA, "Hoy", [{"telefono": "1100000002"}])
+        s.commit()
+    entrar(cliente)
+    por_defecto = cliente.get("/api/panel/tablero").json()
+    assert [r["repartidor"] for r in por_defecto["rutas"]] == ["Hoy"]
+    ayer = cliente.get("/api/panel/tablero?fecha=2026-11-18").json()
+    assert ayer["es_hoy"] is False
+    assert [r["repartidor"] for r in ayer["rutas"]] == ["Ayer"]
+
+
+def test_el_tablero_no_expone_telefonos_ni_direcciones(cliente: TestClient, engine: Engine) -> None:
+    with Session(engine) as s:
+        crear_ruta(s, DIA, "Sergio", [{"telefono": "1100000001"}])
+        s.commit()
+    entrar(cliente)
+    texto = cliente.get("/api/panel/tablero").text
+    assert "1100000001" not in texto
+    assert "direccion" not in texto
+
+
+def test_tiempo_de_respuesta_con_100_paradas(cliente: TestClient, engine: Engine) -> None:
+    """RNF-08: el 95 % de las respuestas, en 500 ms o menos, con 100 paradas por día."""
+    with Session(engine) as s:
+        for nombre in ("Ruta A", "Ruta B"):
+            crear_ruta(
+                s, DIA, nombre, [{"telefono": f"11{i:08d}"} for i in range(50)], salida=hora(9, 0)
+            )
+        s.commit()
+    entrar(cliente)
+    tiempos = []
+    for _ in range(40):
+        inicio = time.perf_counter()
+        r = cliente.get("/api/panel/tablero")
+        tiempos.append(time.perf_counter() - inicio)
+        assert r.status_code == 200
+    assert sum(len(x["paradas"]) for x in r.json()["rutas"]) == 100
+    p95 = statistics.quantiles(tiempos, n=20)[-1]
+    assert p95 <= 0.5, f"p95 = {p95:.3f} s"

@@ -70,7 +70,7 @@ def test_los_enums_se_comparan_como_texto() -> None:
 def test_campos_purgables_segun_rn_18_y_d6() -> None:
     assert {
         "pedido": frozenset({"nombre", "telefono"}),
-        "parada": frozenset({"direccion", "comentario"}),
+        "parada": frozenset({"direccion", "comentario", "nota_no_entrega"}),
     } == CAMPOS_PURGABLES
 
 

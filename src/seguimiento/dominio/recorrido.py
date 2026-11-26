@@ -21,6 +21,10 @@ _CERRADAS = (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
 _ABIERTAS = (EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO)
 
 
+class RutaYaSalio(ValueError):
+    """La salida ya quedó registrada."""
+
+
 class Recorrido:
     def __init__(self, fecha_ruta: date) -> None:
         self.fecha_ruta = fecha_ruta
@@ -87,10 +91,12 @@ class Recorrido:
         self.eventos.append(evento)
         return evento
 
-    def salir(self, origen: OrigenEvento, recibido_en: datetime) -> list[Evento]:
+    def salir(
+        self, origen: OrigenEvento, recibido_en: datetime, *, usuario_id: int | None = None
+    ) -> list[Evento]:
         """CU-05: las PROGRAMADA pasan a EN_CAMINO y la primera abierta a LLEGANDO."""
         if self._salio:
-            raise ValueError("La ruta ya salió")
+            raise RutaYaSalio("La ruta ya salió")
         programadas = sorted(
             (pid for pid in self.paradas if self.estado(pid) is EstadoParada.PROGRAMADA),
             key=self.paradas.__getitem__,
@@ -104,6 +110,7 @@ class Recorrido:
                 origen=origen,
                 recibido_en=recibido_en,
                 fecha_ruta=self.fecha_ruta,
+                usuario_id=usuario_id,
             )
             for pid in programadas
         ]

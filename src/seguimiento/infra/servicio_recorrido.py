@@ -16,11 +16,22 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from seguimiento.dominio.entidades import EstadoParada, EstadoRuta, MotivoNoEntrega, OrigenEvento
+from seguimiento.dominio.entidades import (
+    Cobro,
+    EstadoParada,
+    EstadoRuta,
+    FormaPago,
+    MotivoNoEntrega,
+    OrigenEvento,
+)
 from seguimiento.dominio.eventos import Evento as EventoDominio
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.recorrido import Recorrido
 from seguimiento.infra.modelos import Evento, Parada, Ruta
+
+
+class CobroInvalido(ValueError):
+    """El dato de cobro no se corresponde con la forma de pago (RN-13)."""
 
 
 def _a_dominio(evento: Evento, ruta: Ruta) -> EventoDominio:
@@ -111,11 +122,16 @@ def alta_parada(
 
 
 def salir_ruta(
-    sesion: Session, ruta_id: int, origen: OrigenEvento, recibido_en: datetime
+    sesion: Session,
+    ruta_id: int,
+    origen: OrigenEvento,
+    recibido_en: datetime,
+    *,
+    usuario_id: int | None = None,
 ) -> list[Evento]:
     """CU-05: la ruta sale; las paradas pasan a EN_CAMINO y la primera a LLEGANDO."""
     ruta, recorrido = _cargar(sesion, ruta_id)
-    nuevos = recorrido.salir(origen, recibido_en)
+    nuevos = recorrido.salir(origen, recibido_en, usuario_id=usuario_id)
     return _guardar(sesion, ruta, recorrido, nuevos)
 
 
@@ -126,8 +142,11 @@ def cambiar_estado(
     origen: OrigenEvento,
     recibido_en: datetime,
     *,
+    ruta_autorizada: int | None = None,
+    cobrado: bool | None = None,
     usuario_id: int | None = None,
     motivo: MotivoNoEntrega | None = None,
+    nota_no_entrega: str | None = None,
     ocurrido_en: datetime | None = None,
     id_accion: UUID | None = None,
 ) -> list[Evento]:
@@ -137,12 +156,30 @@ def cambiar_estado(
     vacía y no escribe nada; un cambio real siempre devuelve al menos un evento.
     """
     parada = sesion.get(Parada, parada_id)
-    if parada is None:
+    if parada is None or (ruta_autorizada is not None and parada.ruta_id != ruta_autorizada):
         raise LookupError(f"No existe la parada {parada_id}")
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
     if id_accion is not None and recorrido.ya_aplicada(id_accion):
         return []
-    nuevos = recorrido.cambiar(
+    cobro = None
+    if origen is OrigenEvento.REPARTIDOR and hacia is EstadoParada.ENTREGADA:
+        # Se lee con la ruta ya bloqueada, por si cambió desde la primera consulta.
+        sesion.refresh(parada, ["forma_pago"])
+        if parada.forma_pago is FormaPago.EFECTIVO:
+            if cobrado is None:
+                raise CobroInvalido("Una entrega en efectivo requiere indicar si se cobró")
+            cobro = Cobro.SI if cobrado else Cobro.NO
+        elif cobrado is not None:
+            raise CobroInvalido("El dato de cobro solo corresponde a entregas en efectivo")
+    nuevos = []
+    if (
+        ruta.estado is EstadoRuta.PROGRAMADA
+        and origen is OrigenEvento.REPARTIDOR
+        and hacia in (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
+    ):
+        nuevos = recorrido.salir(OrigenEvento.AUTOMATICO, recibido_en)
+    # Si el resultado es inválido, la salida aún existe solo en el recorrido en memoria.
+    nuevos += recorrido.cambiar(
         parada_id,
         hacia,
         origen,
@@ -152,4 +189,7 @@ def cambiar_estado(
         ocurrido_en=ocurrido_en,
         id_accion=id_accion,
     )
+    if cobro is not None:
+        parada.cobro = cobro
+    parada.nota_no_entrega = nota_no_entrega
     return _guardar(sesion, ruta, recorrido, nuevos)

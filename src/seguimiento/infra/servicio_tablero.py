@@ -10,9 +10,9 @@ from datetime import date, time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from seguimiento.dominio.entidades import Cobro, EstadoParada, EstadoRuta, FormaPago
+from seguimiento.dominio.entidades import Cobro, EstadoParada, EstadoRuta, FormaPago, OrigenEvento
 from seguimiento.dominio.tablero import EstadoAviso, estado_aviso
-from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ class RutaDelDia:
     salida: time | None
     lugar_salida: str | None
     estado: EstadoRuta
+    salida_automatica: bool
     paradas: list[ParadaDelDia] = field(default_factory=list)
 
     @property
@@ -45,13 +46,26 @@ class RutaDelDia:
 
 def tablero_del_dia(sesion: Session, fecha: date) -> list[RutaDelDia]:
     """Las rutas de esa fecha (las que salen más temprano, primero) con todas sus paradas."""
-    rutas = sesion.scalars(
-        select(Ruta)
+    salida_automatica = (
+        select(1)
+        .select_from(Parada)
+        .join(Evento, Evento.parada_id == Parada.id)
+        .where(
+            Parada.ruta_id == Ruta.id,
+            Evento.estado_anterior == EstadoParada.PROGRAMADA,
+            Evento.estado_nuevo == EstadoParada.EN_CAMINO,
+            Evento.origen == OrigenEvento.AUTOMATICO,
+        )
+        .exists()
+    )
+    rutas = sesion.execute(
+        select(Ruta, salida_automatica)
         .where(Ruta.fecha == fecha)
         .order_by(Ruta.hora_salida.is_(None), Ruta.hora_salida, Ruta.repartidor_normalizado)
     ).all()
     por_id = {
-        r.id: RutaDelDia(r.id, r.repartidor, r.hora_salida, r.lugar_salida, r.estado) for r in rutas
+        r.id: RutaDelDia(r.id, r.repartidor, r.hora_salida, r.lugar_salida, r.estado, automatica)
+        for r, automatica in rutas
     }
     if not por_id:
         return []
@@ -76,4 +90,4 @@ def tablero_del_dia(sesion: Session, fecha: date) -> list[RutaDelDia]:
                 reprogramado=p.reprogramado,
             )
         )
-    return [por_id[r.id] for r in rutas]
+    return list(por_id.values())

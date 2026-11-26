@@ -7,16 +7,18 @@
 """
 
 from datetime import date, datetime
+from typing import Annotated, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StringConstraints, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from seguimiento.api.limite import limitar_peticiones
-from seguimiento.api.paradas import AhoraDep, SesionDep
-from seguimiento.dominio.entidades import EstadoParada
+from seguimiento.api.paradas import AhoraDep, CambioDeParada, SesionDep
+from seguimiento.dominio.entidades import EstadoParada, MotivoNoEntrega, OrigenEvento
 from seguimiento.dominio.links import texto_repartidor, url_repartidor, url_whatsapp
+from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.infra.config import get_settings
 from seguimiento.infra.modelos import Parada, Ruta
 from seguimiento.infra.servicio_links import (
@@ -25,6 +27,7 @@ from seguimiento.infra.servicio_links import (
     buscar_ruta_por_token,
     crear_link_repartidor,
 )
+from seguimiento.infra.servicio_recorrido import CobroInvalido, cambiar_estado
 
 panel = APIRouter(prefix="/api/rutas", tags=["link del repartidor"])
 repartidor = APIRouter(
@@ -54,6 +57,25 @@ class RutaDelRepartidor(BaseModel):
     fecha: date
     repartidor: str
     entregas: int
+
+
+class ResultadoDeEntrega(CambioDeParada):
+    estado: Literal[EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA]
+    cobrado: StrictBool | None = None
+    nota: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _revisar_detalles(self) -> Self:
+        if self.motivo is MotivoNoEntrega.OTRO and self.nota is None:
+            raise ValueError("El motivo Otro exige una nota")
+        if self.estado is EstadoParada.ENTREGADA and self.nota is not None:
+            raise ValueError("La nota solo corresponde a una no entrega")
+        if self.estado is EstadoParada.NO_ENTREGADA and self.cobrado is not None:
+            raise ValueError("El cobro solo corresponde a una entrega")
+        return self
 
 
 def _entregas(sesion: Session, ruta_id: int) -> int:
@@ -123,3 +145,37 @@ def get_ruta(
         repartidor=ruta.repartidor,
         entregas=_entregas(sesion, ruta.id),
     )
+
+
+@repartidor.post("/{token}/paradas/{parada_id}/estado", status_code=status.HTTP_204_NO_CONTENT)
+def post_resultado_de_entrega(
+    token: str, parada_id: int, cuerpo: ResultadoDeEntrega, sesion: SesionDep, ahora: AhoraDep
+) -> None:
+    """Registra el resultado de una parada de esa ruta y, si corresponde, su salida."""
+    ruta = buscar_ruta_por_token(sesion, token, ahora)
+    if ruta is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, LINK_NO_DISPONIBLE)
+    try:
+        cambiar_estado(
+            sesion,
+            parada_id,
+            cuerpo.estado,
+            OrigenEvento.REPARTIDOR,
+            ahora,
+            ruta_autorizada=ruta.id,
+            cobrado=cuerpo.cobrado,
+            motivo=cuerpo.motivo,
+            nota_no_entrega=cuerpo.nota,
+            ocurrido_en=cuerpo.ocurrido_en,
+            id_accion=cuerpo.id_accion,
+        )
+        sesion.commit()
+    except LookupError as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, LINK_NO_DISPONIBLE) from error
+    except CobroInvalido as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    except TransicionInvalida as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error

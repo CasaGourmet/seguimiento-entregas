@@ -50,7 +50,7 @@ pytest==9.2.0             # via pytest-cov, seguimiento-entregas (pyproject.toml
 pytest-cov==7.1.0         # via seguimiento-entregas (pyproject.toml)
 python-dotenv==1.2.4      # via pydantic-settings, uvicorn
 python-multipart==0.0.34  # via seguimiento-entregas (pyproject.toml)
-pyyaml==6.0.3             # via uvicorn
+pyyaml==6.0.4             # via uvicorn
 requests==2.34.2          # via cachecontrol, pip-audit
 rich==15.0.0              # via pip-audit
 ruff==0.17.6              # via seguimiento-entregas (pyproject.toml)

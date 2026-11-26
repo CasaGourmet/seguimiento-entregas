@@ -71,6 +71,7 @@ def _ruta(r: RutaDelDia) -> dict[str, Any]:
         "lugar_salida": r.lugar_salida,
         "estado": r.estado.value,
         "estado_texto": _TEXTO_RUTA[r.estado.value],
+        "salida_automatica": r.salida_automatica,
         "total": len(r.paradas),
         "conteo": {estado.value: n for estado, n in conteo.items()},
         "resumen": resumen_estados(conteo),
@@ -191,6 +192,7 @@ function dibujarRuta(r) {
   const lugar = r.lugar_salida ? ` (${r.lugar_salida})` : '';
   s.appendChild(el('h2', `${r.repartidor} · ${salida}${lugar} · ${r.estado_texto}`));
   s.appendChild(el('p', `${r.total} paradas: ${r.resumen}`));
+  if (r.salida_automatica) s.appendChild(el('p', 'Salida registrada automáticamente'));
   if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
   if (r.estado === 'PROGRAMADA') {
     const boton = el('button', 'Salió');

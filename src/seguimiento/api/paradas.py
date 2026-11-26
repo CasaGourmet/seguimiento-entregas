@@ -2,7 +2,7 @@
 
 Es el núcleo. HU-01 lo cuelga de `/api/panel/...` detrás de la sesión (en `main.py`): ahí el
 servidor fija `origen=PANEL` y el `usuario_id` de quien inició sesión, y lo que venga en el
-cuerpo se ignora. HU-06 hará lo mismo con `/api/repartidor/{token}/...`.
+cuerpo se ignora. El repartidor registra el resultado con el link de su ruta (HU-04 y HU-06).
 
 Las reglas (transiciones, RN-12, ventana del deshacer, idempotencia) viven en el dominio y en
 `servicio_recorrido`; acá solo se traduce HTTP <-> servicio y se confirma la transacción.
@@ -33,23 +33,30 @@ def ahora() -> datetime:
     return datetime.now(UTC)
 
 
-class CambioDeEstado(BaseModel):
+class CambioDeParada(BaseModel):
     estado: EstadoParada
-    origen: OrigenEvento
     # NO_ENTREGADA exige motivo; los demás estados no lo llevan (CU-14).
     motivo: MotivoNoEntrega | None = None
     # Hora del celular (RN-20), con zona horaria.
     ocurrido_en: AwareDatetime | None = None
     # UUID que genera el celular por acción: un reenvío no duplica el evento (CU-17).
     id_accion: UUID | None = None
+
+    @model_validator(mode="after")
+    def _revisar_motivo(self) -> Self:
+        if (self.estado is EstadoParada.NO_ENTREGADA) != (self.motivo is not None):
+            raise ValueError("El motivo es obligatorio en NO_ENTREGADA y no va en los demás")
+        return self
+
+
+class CambioDeEstado(CambioDeParada):
+    origen: OrigenEvento
     usuario_id: int | None = None
 
     @model_validator(mode="after")
-    def _revisar(self) -> Self:
+    def _revisar_origen(self) -> Self:
         if self.origen not in (OrigenEvento.PANEL, OrigenEvento.REPARTIDOR):
             raise ValueError("El origen debe ser PANEL o REPARTIDOR")
-        if (self.estado is EstadoParada.NO_ENTREGADA) != (self.motivo is not None):
-            raise ValueError("El motivo es obligatorio en NO_ENTREGADA y no va en los demás")
         return self
 
 

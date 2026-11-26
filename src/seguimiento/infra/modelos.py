@@ -203,6 +203,9 @@ class Parada(Base):
     comentario: Mapped[str | None] = mapped_column(
         String(1000), nullable=True, info={"purgable": True}
     )
+    nota_no_entrega: Mapped[str | None] = mapped_column(
+        String(1000), nullable=True, info={"purgable": True}
+    )
     forma_pago: Mapped[FormaPago] = mapped_column(
         _enum(FormaPago, "forma_pago"),
         default=FormaPago.SIN_DATO,

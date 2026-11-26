@@ -99,7 +99,7 @@ def test_mismo_repartidor_en_otro_dia_es_otra_ruta(engine) -> None:
         s.commit()
 
 
-def test_el_orden_no_se_repite_y_es_positivo(engine) -> None:
+def test_el_orden_no_se_repite_y_no_es_negativo(engine) -> None:
     with Session(engine) as s:
         ruta = nueva_ruta(s)
         nueva_parada(s, ruta, nuevo_pedido(s), orden=1)
@@ -108,7 +108,11 @@ def test_el_orden_no_se_repite_y_es_positivo(engine) -> None:
     with Session(engine) as s:
         ruta = nueva_ruta(s)
         with pytest.raises(IntegrityError):
-            nueva_parada(s, ruta, nuevo_pedido(s), orden=0)
+            nueva_parada(s, ruta, nuevo_pedido(s), orden=-1)
+    with Session(engine) as s:
+        ruta = nueva_ruta(s)
+        nueva_parada(s, ruta, nuevo_pedido(s), orden=0)  # viaje previo (HU-02b)
+        s.commit()
 
 
 def test_un_pedido_tiene_varias_paradas_en_rutas_distintas(engine) -> None:

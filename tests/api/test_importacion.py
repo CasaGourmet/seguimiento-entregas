@@ -259,3 +259,72 @@ def test_dos_solapas_y_60_paradas_en_5_segundos_o_menos(
     assert t_vista <= 5
     assert t_importar <= 5
     assert cuentas(engine) == [1, 2, 60, 60, 60]
+
+
+def _excel_formato_real() -> bytes:
+    """Como las hojas reales del 21 y 24/11 (con datos inventados): título con guiones largos,
+    columna "Dirección", un viaje previo con Orden 0, un trámite sin comprobante y la solapa
+    "Pedidos Bondarea"."""
+    libro = Workbook()
+    ruta = libro.active
+    assert ruta is not None
+    ruta.title = "Ruta 24-11"
+    ruta["B1"] = "Entregas a clientes"
+    ruta["B2"] = "Ruta 24/11 — Martes — Chofer: Juan — Salida 10:45 de Depósito Uno"
+    ruta.append([])
+    ruta.append(
+        ["Orden", "Hora aprox.", "Fecha", "Razón social", "Dirección", "Teléfono", "Comentario"]
+    )
+    ruta.append(
+        [
+            0,
+            "9:00",
+            "24/11/26",
+            "Cliente Cero",
+            "Calle 0 - CABA",
+            "1100000000",
+            "FA0010-00009990 - antes",
+        ]
+    )
+    ruta.append(
+        [
+            1,
+            "10:52",
+            "24/11/26",
+            "Cliente Uno",
+            "Calle 1 - CABA",
+            "1100000001",
+            "FB0010-00009991 - abonado",
+        ]
+    )
+    ruta.append(
+        [2, "11:10", "24/11/26", "Trámite", "Calle 2 - CABA", None, "IR A PAGAR $1.000 EN EFECTIVO"]
+    )
+    pedidos = libro.create_sheet("Pedidos Bondarea")
+    pedidos.append(["Fecha", "Cliente", "Dirección (línea 1)", "Comprobante - Comentario"])
+    pedidos.append(["24/11/26", "Cliente Uno", "Calle 1 - CABA", "FB0010-00009991 - abonado"])
+    salida = BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+def test_formato_real_se_importa_con_avisos(cliente: TestClient, engine: Engine) -> None:
+    csrf = entrar(cliente)
+    files = {"archivo": ("real.xlsx", _excel_formato_real(), XLSX)}
+    vista = cliente.post(VISTA, files=files, headers={"X-CSRF-Token": csrf}).json()
+    assert vista["puede_confirmar"] is True
+    assert vista["ignoradas"] == ["Pedidos Bondarea"]
+    (ruta,) = vista["rutas"]
+    assert (ruta["repartidor"], ruta["salida"], ruta["lugar_salida"]) == (
+        "Juan",
+        "10:45",
+        "Depósito Uno",
+    )
+    assert [p["orden"] for p in ruta["paradas"]] == [0, 1]
+    assert {
+        "fila": 7,
+        "motivo": "sin comprobante: no se carga, ese cliente no recibe aviso",
+    } in ruta["advertencias"]
+    r = cliente.post(IMPORTAR, files=files, headers={"X-CSRF-Token": csrf})
+    assert r.status_code == 201
+    assert cuentas(engine) == [1, 1, 2, 2, 2]

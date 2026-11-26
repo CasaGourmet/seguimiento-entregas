@@ -1,5 +1,14 @@
 """Lector de la hoja de ruta (CU-02, RN-01 a RN-06).
 
+El formato real cambia de un día a otro (lo arma un asistente a partir de Bondarea), así que el
+lector es tolerante donde ya se vieron variantes (HU-02b, hojas reales del 19 al 26/11/2026):
+  * Título: "Ruta dd/mm - X (salida H:MM lugar) - N entregas", "Ruta dd/mm -- Día -- Chofer: X
+    -- Salida H:MM de lugar" (con guiones largos) o "Ruta dd/mm - X (sale H:MM de lugar;
+    termina ...) - N entregas". La hora de salida y "N entregas" son opcionales.
+  * Columna "Dirección" en lugar de "Dirección para entrega".
+  * Solapas que no son rutas (por ejemplo "Pedidos Bondarea") se ignoran y se avisa.
+  * Paradas sin comprobante (un trámite, un retiro) no se cargan y se avisa.
+
 Funciones puras: reciben las solapas ya leídas del Excel (listas de filas con los valores de las
 celdas) y devuelven las rutas o la lista completa de errores. Sin base de datos ni web (RNF-31).
 Si en el futuro cambia el formato del Excel, se adapta solo este módulo (SRS §14.1).
@@ -31,11 +40,22 @@ COLUMNAS = (
     "Comentario",
 )
 
-_TITULO = re.compile(
-    r"^Ruta\s+(\d{1,2}/\d{1,2})\s*-\s*(.+?)\s*\(salida\s+(\d{1,2}:\d{2})\s+(.+)\)"
-    r"\s*-\s*(\d+)\s+entregas$",
+# Alias aceptados por columna (comparados ya normalizados, ver `_columna`).
+_ALIAS = {"Dirección para entrega": ("direccion",)}
+
+_INICIO_TITULO = re.compile(r"^Ruta\s+(\d{1,2})/(\d{1,2})(?![/\d])\s*(.*)$", re.IGNORECASE)
+_SALIDA = re.compile(
+    r"\b(?:salida|sale)\s*:?\s*(?:a\s+las\s+)?(\d{1,2})[:.](\d{2})\s*(?:hs?\b\.?)?\s*"
+    r"(?:(?:de|desde)\s+)?([^;()\u2014\u2013]*)",
     re.IGNORECASE,
 )
+_ENTREGAS = re.compile(r"\b(\d+)\s+entregas?\b", re.IGNORECASE)
+_CHOFER = re.compile(
+    r"\b(?:chofer|repartidor)\s*:\s*([^\u2014\u2013;()]+?)\s*(?:[-\u2014\u2013;(]|$)", re.IGNORECASE
+)
+_SEPARADOR = re.compile(r"\s+[-\u2014\u2013]\s+")
+_PARENTESIS = re.compile(r"\([^)]*\)")
+_DIAS = {"lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"}
 _HORA = re.compile(r"^(\d{1,2}):(\d{2})(?::\d{2})?$")
 _FECHA = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})$")
 _ENTERO = re.compile(r"^\d+$")
@@ -95,9 +115,9 @@ class RutaLeida:
     solapa: str
     fecha: date
     repartidor: str
-    hora_salida: time
-    lugar_salida: str
-    entregas_declaradas: int
+    hora_salida: time | None
+    lugar_salida: str | None
+    entregas_declaradas: int | None
     paradas: tuple[ParadaLeida, ...]
     advertencias: tuple[Advertencia, ...]
 
@@ -106,6 +126,7 @@ class RutaLeida:
 class Lectura:
     rutas: tuple[RutaLeida, ...] = ()
     errores: tuple[ErrorImportacion, ...] = field(default=())
+    ignoradas: tuple[str, ...] = ()  # solapas que no parecen una ruta (RN-01)
 
     @property
     def importable(self) -> bool:
@@ -188,43 +209,105 @@ def _vacia(solapa: Solapa) -> bool:
 
 
 @dataclass(frozen=True)
-class _Titulo:
+class Titulo:
+    """Lo que dice el título de la solapa (RN-02)."""
+
     dia: int
     mes: int
     repartidor: str
-    salida: time
-    lugar: str
-    entregas: int
-    fila: int
+    salida: time | None
+    lugar: str | None
+    entregas: int | None
 
 
-def _buscar_titulo(solapa: Solapa, errores: list[ErrorImportacion]) -> _Titulo | None:
+def _es_titulo(texto: str) -> bool:
+    return _INICIO_TITULO.match(texto) is not None
+
+
+def interpretar_titulo(texto: str) -> Titulo | str:
+    """El título interpretado, o el motivo por el que no se pudo (texto para el usuario)."""
+    m = _INICIO_TITULO.match(" ".join(texto.split()))
+    if m is None:
+        return "el título tiene que empezar con 'Ruta dd/mm'"
+    dia, mes, resto = int(m.group(1)), int(m.group(2)), m.group(3)
+    if not (1 <= dia <= 31 and 1 <= mes <= 12):
+        return "el título tiene una fecha inválida"
+
+    salida = lugar = None
+    s = _SALIDA.search(resto)
+    if s is not None:
+        horas, minutos = int(s.group(1)), int(s.group(2))
+        if horas > 23 or minutos > 59:
+            return "el título tiene una hora de salida inválida"
+        salida = time(horas, minutos)
+        lugar = re.sub(r"\s*-\s*\d+\s+entregas?\b.*$", "", s.group(3), flags=re.IGNORECASE)
+        lugar = lugar.strip(" -,.") or None
+
+    entregas = _ENTREGAS.search(resto)
+
+    chofer = _CHOFER.search(resto)
+    repartidor = chofer.group(1).strip() if chofer else _repartidor_por_partes(resto)
+    if not repartidor or not re.search(r"[^\W\d_]", repartidor):
+        return "el título no dice el repartidor"
+    return Titulo(
+        dia,
+        mes,
+        repartidor,
+        salida,
+        lugar[:120] if lugar else None,
+        int(entregas.group(1)) if entregas else None,
+    )
+
+
+def _repartidor_por_partes(resto: str) -> str | None:
+    """Primer tramo del título que no es el día, la salida ni la cantidad de entregas."""
+    sin_parentesis = _PARENTESIS.sub(" ", resto)
+    limpio = re.sub(r"^\s*[-\u2014\u2013:]\s*", "", sin_parentesis)
+    for parte in _SEPARADOR.split(" " + limpio + " "):
+        parte = parte.strip(" -\u2014\u2013")
+        if not parte or normalizar(parte) in _DIAS:
+            continue
+        if re.fullmatch(r"\d+\s+entregas?", parte, re.IGNORECASE):
+            continue
+        if re.match(r"(?:salida|sale)\b", parte, re.IGNORECASE):
+            continue
+        return parte[:120]
+    return None
+
+
+def _buscar_titulo(solapa: Solapa, errores: list[ErrorImportacion]) -> Titulo | None:
     for numero, fila in enumerate(solapa.filas[:FILAS_PARA_EL_TITULO], start=1):
         for celda in fila:
-            m = _TITULO.match(_texto(celda))
-            if m is None:
+            texto = _texto(celda)
+            if not _es_titulo(texto):
                 continue
-            dia, mes = (int(p) for p in m.group(1).split("/"))
-            salida = _hora(m.group(3))
-            if salida is None or not (1 <= dia <= 31 and 1 <= mes <= 12):
-                errores.append(
-                    ErrorImportacion(
-                        solapa.nombre, numero, "el título tiene una fecha u hora inválida (RN-02)"
-                    )
-                )
+            titulo = interpretar_titulo(texto)
+            if isinstance(titulo, str):
+                errores.append(ErrorImportacion(solapa.nombre, numero, f"{titulo} (RN-02)"))
                 return None
-            return _Titulo(
-                dia, mes, m.group(2).strip(), salida, m.group(4).strip(), int(m.group(5)), numero
-            )
+            return titulo
     errores.append(
         ErrorImportacion(
             solapa.nombre,
             None,
-            "no se encontró el título 'Ruta dd/mm - Repartidor (salida HH:MM lugar) - N entregas' "
-            "en las primeras 5 filas (RN-02)",
+            "no se encontró el título de la ruta (una celda que empiece con 'Ruta dd/mm', con "
+            "el repartidor) en las primeras 5 filas (RN-02)",
         )
     )
     return None
+
+
+def _parece_una_ruta(solapa: Solapa) -> bool:
+    """Tiene un título de ruta o una fila de encabezado con "Orden" (RN-01)."""
+    titulo = any(
+        _es_titulo(_texto(c)) for fila in solapa.filas[:FILAS_PARA_EL_TITULO] for c in fila
+    )
+    encabezado = any(
+        _columna(_texto(c)) == "orden"
+        for fila in solapa.filas[:FILAS_PARA_EL_ENCABEZADO]
+        for c in fila
+    )
+    return titulo or encabezado
 
 
 def _buscar_encabezado(
@@ -238,11 +321,12 @@ def _buscar_encabezado(
         posiciones = {}
         faltan = []
         for esperado in COLUMNAS:
-            clave = _columna(esperado)
-            if clave in nombres:
-                posiciones[esperado] = nombres.index(clave)
-            else:
+            claves = (_columna(esperado), *_ALIAS.get(esperado, ()))
+            encontrada = next((nombres.index(c) for c in claves if c in nombres), None)
+            if encontrada is None:
                 faltan.append(esperado)
+            else:
+                posiciones[esperado] = encontrada
         for nombre in faltan:
             errores.append(
                 ErrorImportacion(solapa.nombre, indice + 1, f"falta la columna {nombre} (RN-03)")
@@ -286,10 +370,14 @@ def leer_hoja_de_ruta(solapas: Sequence[Solapa]) -> Lectura:
     rutas: list[RutaLeida] = []
     vistos: dict[str, tuple[str, int]] = {}  # comprobante -> (solapa, fila)
     identidades: dict[tuple[date, str], str] = {}  # (fecha, repartidor normalizado) -> solapa
+    ignoradas: list[str] = []
 
     for solapa in solapas:
         if _vacia(solapa):
             continue  # RN-01
+        if not _parece_una_ruta(solapa):
+            ignoradas.append(solapa.nombre)  # RN-01: por ejemplo "Pedidos Bondarea"
+            continue
         ruta = _leer_solapa(solapa, vistos, errores)
         if ruta is None:
             continue
@@ -308,10 +396,16 @@ def leer_hoja_de_ruta(solapas: Sequence[Solapa]) -> Lectura:
         rutas.append(ruta)
 
     if not rutas and not errores:
-        errores.append(ErrorImportacion(None, None, "el archivo no tiene ninguna solapa con datos"))
+        motivo = (
+            "ninguna solapa parece una hoja de ruta (falta el título 'Ruta dd/mm' y el "
+            "encabezado con 'Orden')"
+            if ignoradas
+            else "el archivo no tiene ninguna solapa con datos"
+        )
+        errores.append(ErrorImportacion(None, None, motivo))
     if errores:
-        return Lectura(errores=tuple(errores))
-    return Lectura(rutas=tuple(rutas))
+        return Lectura(errores=tuple(errores), ignoradas=tuple(ignoradas))
+    return Lectura(rutas=tuple(rutas), ignoradas=tuple(ignoradas))
 
 
 def _leer_solapa(
@@ -341,11 +435,23 @@ def _leer_solapa(
         def error(motivo: str, numero: int = numero) -> None:
             errores.append(ErrorImportacion(solapa.nombre, numero, motivo))
 
-        if orden < 1:
-            error("el orden tiene que ser 1 o más (RN-04)")
+        if orden < 0:
+            error("el orden no puede ser negativo (RN-04)")
         elif orden in ordenes:
             error(f"el orden {orden} está repetido (RN-04)")
         ordenes.add(orden)
+
+        comentario_crudo = _celda(fila, col["Comentario"])
+        comentario = "" if comentario_crudo is None else str(comentario_crudo).strip()
+        try:
+            interpretado = interpretar_comentario(comentario)
+        except ComentarioInvalido:
+            # RN-04: un trámite ("ir a pagar"), un retiro o una entrega sin factura. No es un
+            # pedido que se pueda seguir: no se carga y se avisa.
+            advertencias.append(
+                Advertencia(numero, "sin comprobante: no se carga, ese cliente no recibe aviso")
+            )
+            continue
 
         crudo_fecha = _celda(fila, col["Fecha"])
         fecha = _fecha_de_celda(crudo_fecha)
@@ -374,24 +480,16 @@ def _leer_solapa(
         if not direccion:
             error("falta la dirección para entrega (RN-04)")
 
-        comentario_crudo = _celda(fila, col["Comentario"])
-        comentario = "" if comentario_crudo is None else str(comentario_crudo).strip()
-        try:
-            interpretado = interpretar_comentario(comentario)
-        except ComentarioInvalido:
-            error("falta el comprobante en el comentario (RN-04, RN-05)")
-            interpretado = None
-        if interpretado is not None:
-            previo = vistos.get(interpretado.comprobante)
-            if previo is not None:
-                donde = (
-                    f"la fila {previo[1]}"
-                    if previo[0] == solapa.nombre
-                    else f"la fila {previo[1]} de la solapa '{previo[0]}'"
-                )
-                error(f"comprobante repetido: ya está en {donde} (RN-05)")
-            else:
-                vistos[interpretado.comprobante] = (solapa.nombre, numero)
+        previo = vistos.get(interpretado.comprobante)
+        if previo is not None:
+            donde = (
+                f"la fila {previo[1]}"
+                if previo[0] == solapa.nombre
+                else f"la fila {previo[1]} de la solapa '{previo[0]}'"
+            )
+            error(f"comprobante repetido: ya está en {donde} (RN-05)")
+        else:
+            vistos[interpretado.comprobante] = (solapa.nombre, numero)
 
         crudo_telefono = _texto(_celda(fila, col["Teléfono"]))
         telefono = normalizar_telefono(crudo_telefono)
@@ -403,7 +501,7 @@ def _leer_solapa(
             )
             advertencias.append(Advertencia(numero, motivo))
 
-        if interpretado is not None and fecha is not None:
+        if fecha is not None:
             leidas.append(
                 ParadaLeida(
                     fila=numero,
@@ -422,10 +520,16 @@ def _leer_solapa(
 
     if not ordenes:
         errores.append(ErrorImportacion(solapa.nombre, None, "no hay ninguna parada (RN-04)"))
+    elif not leidas and len(errores) == antes:
+        errores.append(
+            ErrorImportacion(solapa.nombre, None, "ninguna parada tiene comprobante (RN-04)")
+        )
     if len(errores) > antes or anio is None:
         return None
 
-    if len(ordenes) != titulo.entregas:
+    if titulo.salida is None:
+        advertencias.insert(0, Advertencia(None, "el título no dice la hora de salida"))
+    if titulo.entregas is not None and len(ordenes) != titulo.entregas:
         advertencias.insert(
             0,
             Advertencia(

@@ -10,6 +10,8 @@ from seguimiento.dominio.hoja_ruta import (
     COLUMNAS,
     Lectura,
     Solapa,
+    Titulo,
+    interpretar_titulo,
     leer_hoja_de_ruta,
     localidad_de,
 )
@@ -117,12 +119,12 @@ def test_un_solo_error_deja_el_archivo_sin_rutas_y_lista_todos() -> None:
     mala1.filas[4][5] = "tel"  # solo advertencia
     mala1.filas[5][2] = "20/11/26"  # error: fecha
     otra = solapa("Hoja 2", titulo=TITULO.replace("Sergio", "Hernán"), serie=9100)
-    otra.filas[4][6] = "sin comprobante"  # error: comprobante
+    otra.filas[4][3] = ""  # error: razón social
     lectura = leer_hoja_de_ruta([mala1, otra])
     assert lectura.rutas == ()
     assert errores_de(lectura) == [
         "Solapa 'Hoja 1', fila 6: la fecha no coincide con el título (RN-04)",
-        "Solapa 'Hoja 2', fila 5: falta el comprobante en el comentario (RN-04, RN-05)",
+        "Solapa 'Hoja 2', fila 5: falta la razón social (RN-04)",
     ]
 
 
@@ -146,13 +148,20 @@ def test_dos_solapas_de_la_misma_ruta_son_un_error() -> None:
 
 
 def test_falta_el_titulo() -> None:
-    lectura = leer_hoja_de_ruta([solapa(titulo="Ruta 19/11")])
+    lectura = leer_hoja_de_ruta([solapa(titulo="Entregas del día")])
     assert "no se encontró el título" in errores_de(lectura)[0]
+
+
+def test_titulo_sin_repartidor() -> None:
+    lectura = leer_hoja_de_ruta([solapa(titulo="Ruta 19/11")])
+    assert errores_de(lectura) == [
+        "Solapa 'Hoja 1', fila 2: el título no dice el repartidor (RN-02)"
+    ]
 
 
 def test_titulo_con_fecha_imposible() -> None:
     lectura = leer_hoja_de_ruta([solapa(titulo=TITULO.replace("19/11", "31/13"))])
-    assert "fecha u hora inválida" in errores_de(lectura)[0]
+    assert "fecha inválida" in errores_de(lectura)[0]
 
 
 def test_falta_una_columna_del_encabezado() -> None:
@@ -195,7 +204,7 @@ def test_filas_con_errores_de_datos() -> None:
         [
             parada(1),
             parada(1, 9100),  # orden repetido
-            parada(0),  # orden menor que 1
+            parada(-1),  # orden negativo
             parada(3, hora="25:99"),
             parada(4, cliente=" "),
             parada(5, direccion=None),
@@ -206,7 +215,7 @@ def test_filas_con_errores_de_datos() -> None:
     motivos = [e.motivo for e in leer_hoja_de_ruta([s]).errores]
     assert motivos == [
         "el orden 1 está repetido (RN-04)",
-        "el orden tiene que ser 1 o más (RN-04)",
+        "el orden no puede ser negativo (RN-04)",
         "la hora aproximada no tiene formato H:MM (RN-04)",
         "falta la razón social (RN-04)",
         "falta la dirección para entrega (RN-04)",
@@ -280,3 +289,178 @@ def test_formas_de_pago_y_reprogramado_vienen_del_comentario() -> None:
 )
 def test_localidad_es_lo_que_sigue_al_ultimo_guion(direccion: str, esperada: str | None) -> None:
     assert localidad_de(direccion) == esperada
+
+
+# --- HU-02b: variantes vistas en las hojas reales (acá con datos inventados) ---------------
+
+LARGO = "\u2014"  # guion largo, como en las hojas reales del 21 y 24/11
+
+
+@pytest.mark.parametrize(
+    ("texto", "repartidor", "salida", "lugar", "entregas"),
+    [
+        (
+            "Ruta 19/11 - Juan (salida 9:30 Depósito Uno) - 26 entregas",
+            "Juan",
+            time(9, 30),
+            "Depósito Uno",
+            26,
+        ),
+        (
+            f"Ruta 21/11 {LARGO} Sábado {LARGO} Chofer: Juan {LARGO} Salida 9:30 de Depósito Uno",
+            "Juan",
+            time(9, 30),
+            "Depósito Uno",
+            None,
+        ),
+        (
+            "Ruta 26/11 - Juan (sale 9:30 de Depósito Uno; termina cerca de Pacheco) - 25 entregas",
+            "Juan",
+            time(9, 30),
+            "Depósito Uno",
+            25,
+        ),
+        (
+            f"Ruta 24/11 {LARGO} Martes {LARGO} Chofer: Juan Pérez {LARGO} Salida 10:45 de Depo",
+            "Juan Pérez",
+            time(10, 45),
+            "Depo",
+            None,
+        ),
+        (
+            "Ruta 27/11 - Camioneta Dos (sale 9:30 de Depósito Uno) - 12 entregas",
+            "Camioneta Dos",
+            time(9, 30),
+            "Depósito Uno",
+            12,
+        ),
+        ("Ruta 20/11 - Juan", "Juan", None, None, None),
+        (
+            "ruta 20/11 - Juan (SALIDA 8.30 hs desde Depósito)",
+            "Juan",
+            time(8, 30),
+            "Depósito",
+            None,
+        ),
+    ],
+)
+def test_titulos_aceptados(
+    texto: str, repartidor: str, salida: time | None, lugar: str | None, entregas: int | None
+) -> None:
+    titulo = interpretar_titulo(texto)
+    assert isinstance(titulo, Titulo)
+    assert (titulo.repartidor, titulo.salida, titulo.lugar, titulo.entregas) == (
+        repartidor,
+        salida,
+        lugar,
+        entregas,
+    )
+
+
+@pytest.mark.parametrize(
+    ("texto", "motivo"),
+    [
+        ("Ruta 18/11", "el título no dice el repartidor"),
+        ("Ruta 18/11 - 21 entregas", "el título no dice el repartidor"),
+        ("Ruta 32/11 - Juan", "el título tiene una fecha inválida"),
+        (
+            "Ruta 20/11 - Juan (salida 25:00 Depósito)",
+            "el título tiene una hora de salida inválida",
+        ),
+        ("Ruta Panamericana 8, Km 36", "el título tiene que empezar con 'Ruta dd/mm'"),
+    ],
+)
+def test_titulos_rechazados(texto: str, motivo: str) -> None:
+    assert interpretar_titulo(texto) == motivo
+
+
+def test_la_columna_direccion_sirve_como_direccion_para_entrega() -> None:
+    s = solapa()
+    s.filas[3][4] = "Dirección"
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable
+    assert lectura.rutas[0].paradas[0].localidad == "Martínez"
+
+
+def test_una_solapa_que_no_es_una_ruta_se_ignora_y_se_avisa() -> None:
+    pedidos = Solapa(
+        "Pedidos Bondarea",
+        [
+            ["Fecha", "Razón social", "Dirección (línea 1)", "Teléfono", "Comentario"],
+            [
+                "19/11/26",
+                "Cliente Ficticio",
+                "Ruta Panamericana 8, Km 36 - Tigre",
+                "1100000000",
+                "FB0010-00009001",
+            ],
+        ],
+    )
+    lectura = leer_hoja_de_ruta([solapa(), pedidos])
+    assert lectura.importable
+    assert lectura.ignoradas == ("Pedidos Bondarea",)
+    assert [r.solapa for r in lectura.rutas] == ["Hoja 1"]
+
+
+def test_si_ninguna_solapa_es_una_ruta_es_un_error() -> None:
+    lectura = leer_hoja_de_ruta([Solapa("Pedidos Bondarea", [["Fecha", "Cliente"], ["x", "y"]])])
+    assert lectura.ignoradas == ("Pedidos Bondarea",)
+    assert "ninguna solapa parece una hoja de ruta" in errores_de(lectura)[0]
+
+
+def test_una_solapa_con_encabezado_pero_sin_titulo_sigue_siendo_un_error() -> None:
+    lectura = leer_hoja_de_ruta([solapa(titulo="Entregas a clientes")])
+    assert lectura.ignoradas == ()
+    assert "no se encontró el título" in errores_de(lectura)[0]
+
+
+def test_una_parada_sin_comprobante_no_se_carga_y_se_avisa() -> None:
+    s = solapa(paradas=0, titulo=TITULO.replace("2 entregas", "3 entregas"))
+    s.filas.extend(
+        [
+            parada(1, comentario="IR A PAGAR $1.000 EN EFECTIVO - cierra 16 hs", fecha=None),
+            parada(2),
+            parada(3, comentario="Remito 0001-00000001 - faltante del pedido anterior"),
+        ]
+    )
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable
+    ruta = lectura.rutas[0]
+    assert [p.orden for p in ruta.paradas] == [2]
+    assert [(a.fila, a.motivo) for a in ruta.advertencias] == [
+        (5, "sin comprobante: no se carga, ese cliente no recibe aviso"),
+        (7, "sin comprobante: no se carga, ese cliente no recibe aviso"),
+    ]  # 3 filas = 3 entregas del título: no avisa diferencia
+
+
+def test_si_ninguna_parada_tiene_comprobante_es_un_error() -> None:
+    s = solapa(paradas=0)
+    s.filas.append(parada(1, comentario="IR A PAGAR"))
+    assert errores_de(leer_hoja_de_ruta([s])) == [
+        "Solapa 'Hoja 1': ninguna parada tiene comprobante (RN-04)"
+    ]
+
+
+def test_el_orden_0_es_un_viaje_previo_y_se_acepta() -> None:
+    s = solapa(paradas=0)
+    s.filas.extend([parada(0), parada(1), parada(2)])
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable
+    assert [p.orden for p in lectura.rutas[0].paradas] == [0, 1, 2]
+
+
+def test_titulo_sin_hora_de_salida_avisa() -> None:
+    lectura = leer_hoja_de_ruta([solapa(titulo="Ruta 19/11 - Juan - 2 entregas")])
+    ruta = lectura.rutas[0]
+    assert (ruta.hora_salida, ruta.lugar_salida) == (None, None)
+    assert [a.motivo for a in ruta.advertencias] == ["el título no dice la hora de salida"]
+
+
+def test_dos_camionetas_el_mismo_dia_son_dos_rutas() -> None:
+    otra = solapa(
+        "Camioneta 2",
+        titulo=f"Ruta 19/11 {LARGO} Viernes {LARGO} Chofer: Camioneta Dos {LARGO} Salida 9:30",
+        serie=9100,
+    )
+    lectura = leer_hoja_de_ruta([solapa(), otra])
+    assert [r.repartidor for r in lectura.rutas] == ["Sergio", "Camioneta Dos"]

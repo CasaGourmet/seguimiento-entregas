@@ -72,10 +72,6 @@ def test_valido_de_dos_solapas_ignora_la_hoja_vacia() -> None:
             "invalido_fecha_distinta.xlsx",
             ["Solapa 'Hoja 1', fila 14: la fecha no coincide con el título (RN-04)"],
         ),
-        (
-            "invalido_sin_comprobante.xlsx",
-            ["Solapa 'Hoja 1', fila 11: falta el comprobante en el comentario (RN-04, RN-05)"],
-        ),
     ],
 )
 def test_invalidos_con_un_defecto_dan_ese_error_y_ninguna_ruta(
@@ -85,6 +81,18 @@ def test_invalidos_con_un_defecto_dan_ese_error_y_ninguna_ruta(
     assert [e.texto for e in lectura.errores] == esperados
     assert lectura.rutas == ()
     assert not lectura.importable
+
+
+def test_parada_sin_comprobante_no_se_carga_pero_el_resto_si() -> None:
+    """HU-02b: antes era un error que frenaba todo; ahora es una advertencia (RN-04)."""
+    lectura = leer("invalido_sin_comprobante.xlsx")
+    assert lectura.errores == ()
+    (ruta,) = lectura.rutas
+    assert len(ruta.paradas) == 25
+    assert 7 not in [p.orden for p in ruta.paradas]
+    assert (11, "sin comprobante: no se carga, ese cliente no recibe aviso") in [
+        (a.fila, a.motivo) for a in ruta.advertencias
+    ]
 
 
 def test_sin_titulo() -> None:
@@ -97,7 +105,7 @@ def test_el_formato_viejo_del_18_11_se_rechaza_completo() -> None:
     lectura = leer("invalido_formato_viejo_18-11.xlsx")
     assert lectura.rutas == ()
     textos = [e.texto for e in lectura.errores]
-    assert any("no se encontró el título" in t and "(RN-02)" in t for t in textos)
+    assert any("el título no dice el repartidor (RN-02)" in t for t in textos)
     assert any("falta la columna Hora aprox." in t and "(RN-03)" in t for t in textos)
 
 

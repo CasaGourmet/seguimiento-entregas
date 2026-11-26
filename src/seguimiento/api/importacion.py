@@ -87,6 +87,7 @@ def _cuerpo(
     errores = [*lectura.errores, *errores_extra]
     return {
         "puede_confirmar": not errores and bool(lectura.rutas),
+        "ignoradas": list(lectura.ignoradas),
         "errores": [
             {"solapa": e.solapa, "fila": e.fila, "motivo": e.motivo, "texto": e.texto}
             for e in errores
@@ -187,10 +188,15 @@ function dibujar(datos) {
     caja.appendChild(el('h2', 'No se puede importar: nada se guardó', 'error'));
     caja.appendChild(lista(datos.errores.map((e) => e.texto), 'error'));
   }
+  if (datos.ignoradas && datos.ignoradas.length) {
+    const nombres = datos.ignoradas.map((n) => `'${n}'`).join(', ');
+    caja.appendChild(el('p', `Solapas ignoradas porque no son una ruta: ${nombres}`, 'aviso'));
+  }
   datos.rutas.forEach((r) => {
     const s = el('section');
     s.appendChild(el('h2', `${r.solapa}: ${r.repartidor}, ${r.fecha_texto}`));
-    const salida = `Salida ${r.salida} (${r.lugar_salida}) · ${r.cantidad_paradas} paradas`;
+    const salida = (r.salida ? `Salida ${r.salida}` : 'Sin hora de salida')
+      + (r.lugar_salida ? ` (${r.lugar_salida})` : '') + ` · ${r.cantidad_paradas} paradas`;
     s.appendChild(el('p', salida));
     if (r.advertencias.length) {
       s.appendChild(el('p', 'Advertencias (no impiden importar):', 'aviso'));

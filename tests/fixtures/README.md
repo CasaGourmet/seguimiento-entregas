@@ -42,7 +42,7 @@ Convenciones de los datos inventados:
 | `invalido_sin_titulo.xlsx` | Sin la fila "Ruta dd/mm - ..." | Solapa 'Hoja 1': no se encontró el título (RN-02) |
 | `invalido_comprobante_repetido.xlsx` | La parada 12 repite `FB0010-00009002` de la parada 5 | Fila 16: comprobante repetido (RN-05) |
 | `invalido_fecha_distinta.xlsx` | La parada 10 dice `20/11/26` | Fila 14: la fecha no coincide con el título (RN-04) |
-| `invalido_sin_comprobante.xlsx` | La parada 7 dice solo "abona en efectivo" | Fila 11: falta el comprobante (RN-04/RN-05) |
-| `invalido_formato_viejo_18-11.xlsx` | Formato del 18/11: título "Ruta 18/11" sin repartidor ni salida, encabezado en 2 filas, sin Hora aprox., 21 paradas | Rechazo del archivo completo: falta el título (RN-02) y el encabezado no coincide (RN-03) |
+| `invalido_sin_comprobante.xlsx` | La parada 7 dice solo "abona en efectivo" | Desde la SRS v0.4 se importa: la fila 11 no se carga y queda una advertencia "sin comprobante" (RN-04/RN-05). Se mantiene el nombre del archivo. |
+| `invalido_formato_viejo_18-11.xlsx` | Formato del 18/11: título "Ruta 18/11" sin repartidor ni salida, encabezado en 2 filas, sin Hora aprox., 21 paradas | Rechazo del archivo completo: el título no dice el repartidor (RN-02) y el encabezado no coincide (RN-03) |
 
 Las filas son las de Excel: el encabezado está en la fila 4 y la parada N en la fila 4 + N.

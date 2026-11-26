@@ -3,7 +3,7 @@
 Funciones puras: sin base de datos ni web (RNF-31).
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
 
 from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago
@@ -41,6 +41,29 @@ _RESUMEN: tuple[tuple[EstadoParada, str, str], ...] = (
     (EstadoParada.PROGRAMADA, "programada", "programadas"),
     (EstadoParada.QUITADA, "quitada", "quitadas"),
 )
+
+
+def ordenes_faltantes(ordenes: Iterable[int]) -> list[int]:
+    """Números que saltea la numeración de una ruta (de 1 al mayor orden).
+
+    La hoja trae filas que no son un pedido (un trámite, un retiro) y no se cargan: dejan un
+    hueco. El orden 0 (viaje previo, antes de salir) no cuenta en la numeración.
+    """
+    presentes = {o for o in ordenes if o >= 1}
+    if not presentes:
+        return []
+    return [n for n in range(1, max(presentes) + 1) if n not in presentes]
+
+
+def texto_ordenes_faltantes(faltantes: Sequence[int]) -> str | None:
+    """'Falta el orden 1 en la hoja: no es un pedido'; None si no falta ninguno."""
+    if not faltantes:
+        return None
+    if len(faltantes) == 1:
+        return f"Falta el orden {faltantes[0]} en la hoja: no es un pedido"
+    numeros = [str(n) for n in faltantes]
+    lista = f"{', '.join(numeros[:-1])} y {numeros[-1]}"
+    return f"Faltan los órdenes {lista} en la hoja: no son pedidos"
 
 
 def estado_aviso(*, tiene_telefono: bool, aviso_activo: bool, enviado: bool = False) -> EstadoAviso:

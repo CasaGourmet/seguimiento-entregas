@@ -16,7 +16,9 @@ from seguimiento.api.acceso import RelojDep, SesionDep, TokenDep, _pagina, _sesi
 from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
     TEXTO_ESTADO,
+    ordenes_faltantes,
     resumen_estados,
+    texto_ordenes_faltantes,
     texto_pago,
 )
 from seguimiento.dominio.tiempo import a_art
@@ -50,6 +52,7 @@ def _parada(p: ParadaDelDia) -> dict[str, Any]:
 
 def _ruta(r: RutaDelDia) -> dict[str, Any]:
     conteo = r.conteo
+    faltantes = ordenes_faltantes(p.orden for p in r.paradas)
     return {
         "id": r.id,
         "repartidor": r.repartidor,
@@ -60,6 +63,8 @@ def _ruta(r: RutaDelDia) -> dict[str, Any]:
         "total": len(r.paradas),
         "conteo": {estado.value: n for estado, n in conteo.items()},
         "resumen": resumen_estados(conteo),
+        "ordenes_faltantes": faltantes,
+        "aviso_ordenes": texto_ordenes_faltantes(faltantes),
         "paradas": [_parada(p) for p in r.paradas],
     }
 
@@ -109,7 +114,7 @@ th{background:#fafafa}
 .e-ENTREGADA{color:#1b6e2f}.e-NO_ENTREGADA{color:#b00020;font-weight:600}
 .e-LLEGANDO{color:#0b57d0;font-weight:600}.e-QUITADA{color:#888;text-decoration:line-through}
 .a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#888}.a-ENVIADO{color:#1b6e2f}
-.vacio{color:#555}
+.vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
 </style>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -131,6 +136,7 @@ function dibujarRuta(r) {
   const lugar = r.lugar_salida ? ` (${r.lugar_salida})` : '';
   s.appendChild(el('h2', `${r.repartidor} · ${salida}${lugar} · ${r.estado_texto}`));
   s.appendChild(el('p', `${r.total} paradas: ${r.resumen}`));
+  if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
   const t = el('table');
   const cab = el('tr');
   ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago / cobro', 'Aviso']

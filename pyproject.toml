@@ -11,7 +11,8 @@ dependencies = [
     "alembic>=1.14,<2",
     "pydantic-settings>=2.6,<3",
     "argon2-cffi>=23.1,<26",  # hash de contraseñas Argon2id (RNF-16)
-    "python-multipart>=0.0.20,<1",  # formularios del login
+    "python-multipart>=0.0.20,<1",  # formularios del login y subida del Excel
+    "openpyxl>=3.1,<4",  # lectura de la hoja de ruta .xlsx (HU-02)
 ]
 
 [project.optional-dependencies]

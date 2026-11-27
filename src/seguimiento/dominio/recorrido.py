@@ -14,7 +14,12 @@ from seguimiento.dominio.entidades import (
     MotivoNoEntrega,
     OrigenEvento,
 )
-from seguimiento.dominio.eventos import Evento, crear_evento, estado_actual
+from seguimiento.dominio.eventos import (
+    DeshacerNoPermitido,
+    Evento,
+    crear_evento,
+    estado_actual,
+)
 from seguimiento.dominio.proxima_parada import ParadaAbierta, cambios_llegando
 
 _CERRADAS = (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
@@ -187,6 +192,54 @@ class Recorrido:
         if self._salio:
             nuevos += self._aplicar_rn12(recibido_en)
         return nuevos
+
+    def deshacer(
+        self,
+        parada_id: int,
+        deshace: UUID,
+        recibido_en: datetime,
+        *,
+        ocurrido_en: datetime | None = None,
+        id_accion: UUID | None = None,
+    ) -> list[Evento]:
+        """CU-15 (HU-11): el repartidor deshace su última acción; la parada vuelve a EN_CAMINO.
+
+        `deshace` es el `id_accion` del toque que se quiere deshacer. Solo se acepta si ese
+        toque fue del repartidor, cerró esta parada y es lo último que pasó en la ruta: después
+        solo pudo haber cambios automáticos (RN-12). Así nunca se pisa lo que hizo la oficina
+        y se deshace una sola vez. El plazo de 2 minutos lo controla `crear_evento` con la hora
+        de los dos toques (RN-20). Si algo no se cumple lanza `DeshacerNoPermitido` y no cambia
+        nada. RN-12 (c) se recalcula con la última parada que sigue cerrada.
+        """
+        self._exigir(parada_id)
+        posicion = next(
+            (
+                i
+                for i, e in enumerate(self.eventos)
+                if e.id_accion == deshace and e.parada_id == parada_id
+            ),
+            None,
+        )
+        if posicion is None:
+            raise DeshacerNoPermitido("Esa acción no está registrada en esta parada")
+        objetivo = self.eventos[posicion]
+        if objetivo.origen is not OrigenEvento.REPARTIDOR or objetivo.estado_nuevo not in _CERRADAS:
+            raise DeshacerNoPermitido("Solo se deshace un Entregado o No entregado del repartidor")
+        despues = {e.origen for e in self.eventos[posicion + 1 :]} - {OrigenEvento.AUTOMATICO}
+        if despues - {OrigenEvento.REPARTIDOR}:
+            raise DeshacerNoPermitido(
+                "La oficina ya cambió la ruta: ya no se puede deshacer desde el celular"
+            )
+        if despues:
+            raise DeshacerNoPermitido("Solo se puede deshacer la última acción")
+        return self.cambiar(
+            parada_id,
+            EstadoParada.EN_CAMINO,
+            OrigenEvento.REPARTIDOR,
+            recibido_en,
+            ocurrido_en=ocurrido_en,
+            id_accion=id_accion,
+        )
 
     # --- internos --------------------------------------------------------
 

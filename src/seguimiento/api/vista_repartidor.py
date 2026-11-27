@@ -7,8 +7,9 @@
   (RNF-18) y la página no queda guardada con un token adentro.
 
 La pantalla registra el resultado de cada parada con "Entregado" (y "¿Cobraste?" si es efectivo,
-HU-09) o "No entregado" con su motivo (HU-10), por `acciones_repartidor`. Deshacer (HU-11) y
-trabajar sin señal (HU-12) vienen después.
+HU-09) o "No entregado" con su motivo (HU-10), por `acciones_repartidor`. Después de cada toque
+muestra "Deshacer" durante 2 minutos (HU-11): solo para la última acción y una sola vez.
+Trabajar sin señal (HU-12) viene después.
 """
 
 from typing import Any
@@ -109,7 +110,7 @@ PAGINA = """<!doctype html>
 body{margin:0;background:var(--fondo);color:var(--texto);font:16px/1.4 system-ui,sans-serif}
 header{padding:12px 16px;background:#1a1a1a;color:#fff}
 header h1{margin:0;font-size:1.25rem}header p{margin:2px 0 0;font-size:1rem}
-main{padding:12px 16px 40px;max-width:36rem;margin:0 auto}
+main{padding:12px 16px 160px;max-width:36rem;margin:0 auto}
 #mensaje{padding:24px 16px;font-size:1.125rem;text-align:center}
 #aviso{position:sticky;top:0;z-index:5;margin:0 0 12px;padding:12px;border-radius:8px;
 background:#fff3d6;border:2px solid var(--ambar);font-weight:700}
@@ -154,12 +155,19 @@ justify-content:center;padding:16px;background:rgba(0,0,0,.6);overflow-y:auto}
 #motivo label.opcion{display:flex;align-items:center;gap:12px;min-height:56px;margin:8px 0 0;
 padding:8px 12px;border:2px solid var(--borde);border-radius:10px;font-size:1.125rem}
 #motivo label.opcion input{width:24px;height:24px;flex:none}
+#deshacer{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:12px 16px;
+background:#1a1a1a;color:#fff;box-shadow:0 -2px 8px rgba(0,0,0,.4)}
+#deshacer[hidden]{display:none}
+#deshacer p{margin:0 auto;max-width:36rem;font-size:1rem}
+#deshacer button.grande{max-width:36rem;margin:8px auto 0;background:#fff;color:#1a1a1a}
 #motivo textarea{display:block;width:100%;min-height:96px;margin-top:8px;padding:8px;
 font:inherit;border:2px solid var(--borde);border-radius:10px}
 </style></head><body>
 <header><h1>Mi recorrido</h1><p id="encabezado"></p></header>
 <main><p id="mensaje" role="status">Cargando tu ruta...</p>
 <div id="aviso" role="alert" hidden></div><ol id="paradas"></ol></main>
+<div id="deshacer" hidden><p id="deshacer-texto" aria-live="polite"></p>
+<button type="button" class="grande" id="deshacer-boton">Deshacer</button></div>
 <div id="cobro" role="dialog" aria-modal="true" aria-labelledby="cobro-titulo" hidden>
 <div class="caja"><h2 id="cobro-titulo">¿Cobraste?</h2><p id="cobro-cliente"></p>
 <button type="button" class="grande" id="cobro-si">Sí</button>
@@ -198,6 +206,10 @@ Confirmar: no entregado</button>
   var linkMuerto = false;
   var paradaEnCobro = null;
   var paradaEnMotivo = null;
+  // ultima: el último toque, que se puede deshacer durante 2 minutos (HU-11, CU-15).
+  var ultima = null;
+  var reloj = null;
+  var PLAZO_DESHACER = 2 * 60 * 1000;
   var SIN_LINK = "Link no disponible. Pedile uno nuevo a Casa Gourmet.";
 
   function el(tag, clase, texto) {
@@ -238,6 +250,12 @@ Confirmar: no entregado</button>
     return servidor.paradas.map(function (original) {
       var a = pendientes[original.id];
       if (!a) return original;
+      if (a.tipo === "deshacer") {
+        return Object.assign({}, original, {
+          estado: "EN_CAMINO", estado_texto: "En camino", cobro: "SIN_DATO",
+          cobrar_efectivo: original.efectivo, puede_entregar: false, pendiente: true
+        });
+      }
       var fallida = a.cuerpo.estado === "NO_ENTREGADA";
       var p = Object.assign({}, original, {
         estado: a.cuerpo.estado, estado_texto: fallida ? "No entregada" : "Entregada",
@@ -370,9 +388,61 @@ Confirmar: no entregado</button>
     // Un toque = una acción con su clave; si se reenvía, el servidor no la duplica (CU-17).
     var cuerpo = Object.assign({id_accion: nuevaClave(), ocurrido_en: new Date().toISOString()},
       resultado);
-    cola.push({parada_id: p.id, orden: p.orden, cuerpo: cuerpo});
+    cola.push({tipo: "estado", parada_id: p.id, orden: p.orden, cuerpo: cuerpo});
+    ofrecerDeshacer(p, cuerpo);
     dibujar(false);  // se ve al instante, sin esperar al servidor (RNF-07)
     enviar();
+  }
+
+  // --- Deshacer el último toque durante 2 minutos (CU-15) -----------------------------------
+  // Solo el último: un toque nuevo reemplaza al anterior. Una sola vez: deshacer no se deshace.
+  // El servidor vuelve a controlar el plazo con la hora de los dos toques (RN-20).
+  var barra = document.getElementById("deshacer");
+  var barraTexto = document.getElementById("deshacer-texto");
+  var barraBoton = document.getElementById("deshacer-boton");
+  function ofrecerDeshacer(p, cuerpo) {
+    var que = cuerpo.estado === "NO_ENTREGADA" ? "No entregado" : "Entregado";
+    ultima = {parada_id: p.id, orden: p.orden, clave: cuerpo.id_accion,
+      texto: p.orden + ". " + (p.cliente || "Sin nombre") + ": " + que,
+      hasta: Date.now() + PLAZO_DESHACER};
+    if (!reloj) reloj = setInterval(mostrarDeshacer, 1000);
+    mostrarDeshacer();
+  }
+  function quitarDeshacer() {
+    ultima = null;
+    if (reloj) { clearInterval(reloj); reloj = null; }
+    barra.hidden = true;
+  }
+  function mostrarDeshacer() {
+    var falta = ultima ? ultima.hasta - Date.now() : 0;
+    if (falta <= 0 || linkMuerto) return quitarDeshacer();
+    var segundos = Math.ceil(falta / 1000);
+    var mmss = Math.floor(segundos / 60) + ":" + ("0" + (segundos % 60)).slice(-2);
+    barraTexto.textContent = ultima.texto;
+    barraBoton.textContent = "Deshacer (" + mmss + ")";
+    barra.hidden = false;
+  }
+  barraBoton.addEventListener("click", function () {
+    if (!ultima || ultima.hasta <= Date.now()) return quitarDeshacer();
+    var u = ultima;
+    quitarDeshacer();  // un solo toque: no se puede deshacer dos veces
+    var i = -1;
+    cola.forEach(function (a, j) { if (a.cuerpo.id_accion === u.clave) i = j; });
+    if (i >= 0 && !cola[i].intentada) {
+      cola.splice(i, 1);  // nunca salió del celular: se borra de la cola y listo
+    } else {
+      // Ya se mandó (aunque no se sepa si llegó): se manda el deshacer detrás, en orden.
+      cola.push({tipo: "deshacer", parada_id: u.parada_id, orden: u.orden, cuerpo: {
+        id_accion: nuevaClave(), deshace: u.clave, ocurrido_en: new Date().toISOString()}});
+    }
+    avisar(null);
+    dibujar(false);
+    enviar();
+  });
+  // Si una acción se descarta, también su deshacer pendiente y la barra que la ofrece.
+  function descartar(accion) {
+    cola = cola.filter(function (a) { return a.cuerpo.deshace !== accion.cuerpo.id_accion; });
+    if (ultima && ultima.clave === accion.cuerpo.id_accion) quitarDeshacer();
   }
 
   // --- Envío, de a una y en orden ------------------------------------------------------------
@@ -380,7 +450,9 @@ Confirmar: no entregado</button>
     if (enviando || !cola.length || linkMuerto) return;
     enviando = true;
     var accion = cola[0];
-    fetch(api + "/paradas/" + accion.parada_id + "/estado", {
+    var deshacer = accion.tipo === "deshacer";
+    accion.intentada = true;
+    fetch(api + "/paradas/" + accion.parada_id + (deshacer ? "/deshacer" : "/estado"), {
       method: "POST", cache: "no-store",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(accion.cuerpo)
@@ -392,8 +464,17 @@ Confirmar: no entregado</button>
           listo(true);
         });
       }
+      if (r.status === 409 && deshacer) {
+        cola.shift();
+        return r.json().catch(function () { return {}; }).then(function (error) {
+          avisar("No se pudo deshacer la parada " + accion.orden + ". " +
+            (error.detail || "") + " Si hace falta, avisale a la oficina.");
+          return pedirRuta();
+        }).then(function () { listo(false); });
+      }
       if (r.status === 409) {
         cola.shift();
+        descartar(accion);
         avisar("La parada " + accion.orden + " ya había cambiado (por ejemplo, la cerró la " +
           "oficina). Te mostramos cómo quedó." +
           (accion.cuerpo.cobrado === true ? " Si cobraste, avisale a la oficina." : ""));
@@ -402,6 +483,7 @@ Confirmar: no entregado</button>
       if (r.status === 404) {
         linkMuerto = true;
         cola = [];
+        quitarDeshacer();
         enviando = false;
         avisar(SIN_LINK);
         dibujar(false);
@@ -409,6 +491,7 @@ Confirmar: no entregado</button>
       }
       if (r.status === 422) {
         cola.shift();
+        descartar(accion);
         avisar("No se pudo registrar la parada " + accion.orden + ". Avisale a la oficina.");
         listo(false);
         return;

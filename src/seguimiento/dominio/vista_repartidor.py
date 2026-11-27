@@ -45,3 +45,11 @@ def url_telefono(crudo: str | None) -> str | None:
 def cobrar_efectivo(forma_pago: FormaPago, estado: EstadoParada) -> bool:
     """La etiqueta "COBRAR EFECTIVO" va en las paradas de efectivo que todavía están abiertas."""
     return forma_pago is FormaPago.EFECTIVO and estado in _ABIERTAS
+
+
+def puede_entregar(estado: EstadoParada) -> bool:
+    """El botón "Entregado" va en las paradas abiertas (CU-13).
+
+    Incluye PROGRAMADA: si la ruta todavía no salió, la primera entrega la hace salir (HU-04).
+    """
+    return estado in _ABIERTAS

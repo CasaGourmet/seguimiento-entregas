@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI, Response, status
 
 from seguimiento.api.acceso import exigir_sesion_api
 from seguimiento.api.acceso import router as acceso
+from seguimiento.api.acciones_repartidor import router as repartidor_acciones
 from seguimiento.api.importacion import pagina as importacion_pagina
 from seguimiento.api.importacion import router as importacion
 from seguimiento.api.links import panel as links_panel
@@ -27,6 +28,7 @@ app.include_router(tablero, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(tablero_pagina)  # idem: sin sesión redirige al login
 app.include_router(links_repartidor)
 app.include_router(repartidor_datos)  # HU-08: la ruta del repartidor, por su link
+app.include_router(repartidor_acciones)  # HU-09: entregas que registra el repartidor
 app.include_router(repartidor_pantalla)  # /r/{token}: la pantalla del celular
 proteger_logs()
 

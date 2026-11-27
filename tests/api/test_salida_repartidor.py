@@ -50,8 +50,8 @@ def test_primera_accion_inicia_la_ruta_antes_de_aplicarse(
     if estado == "NO_ENTREGADA":
         cuerpo["motivo"] = "NO_HABIA_NADIE"
 
-    assert cliente.post(url, json=cuerpo).status_code == 204
-    assert cliente.post(url, json=cuerpo).status_code == 204
+    assert cliente.post(url, json=cuerpo).status_code == 200
+    assert cliente.post(url, json=cuerpo).json()["repetida"] is True
 
     entrar(cliente)
     ruta = cliente.get("/api/panel/tablero").json()["rutas"][0]
@@ -103,7 +103,7 @@ def test_entrega_en_efectivo_exige_y_guarda_el_cobro(
     with Session(engine) as s:
         assert s.get_one(Ruta, ruta_id).estado is EstadoRuta.PROGRAMADA
 
-    assert cliente.post(url, json={"estado": "ENTREGADA", "cobrado": False}).status_code == 204
+    assert cliente.post(url, json={"estado": "ENTREGADA", "cobrado": False}).status_code == 200
     with Session(engine) as s:
         parada = s.get_one(Parada, paradas[2])
         assert (parada.estado, parada.cobro) == (EstadoParada.ENTREGADA, Cobro.NO)
@@ -119,7 +119,7 @@ def test_motivo_otro_exige_nota_y_la_guarda_fuera_del_evento(
     with Session(engine) as s:
         assert s.get_one(Ruta, ruta_id).estado is EstadoRuta.PROGRAMADA
 
-    assert cliente.post(url, json={**cuerpo, "nota": "Acceso bloqueado"}).status_code == 204
+    assert cliente.post(url, json={**cuerpo, "nota": "Acceso bloqueado"}).status_code == 200
     with Session(engine) as s:
         parada = s.get_one(Parada, paradas[2])
         assert parada.estado is EstadoParada.NO_ENTREGADA

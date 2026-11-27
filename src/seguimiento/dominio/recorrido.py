@@ -63,10 +63,6 @@ class Recorrido:
         self._exigir(parada_id)
         return [e for e in self.eventos if e.parada_id == parada_id]
 
-    def ya_aplicada(self, id_accion: UUID) -> bool:
-        """True si una acción con esa clave ya generó un evento (idempotencia, CU-17)."""
-        return any(e.id_accion == id_accion for e in self.eventos)
-
     def estado(self, parada_id: int) -> EstadoParada | None:
         return estado_actual(self.historial(parada_id))
 

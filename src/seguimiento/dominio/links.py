@@ -36,7 +36,7 @@ def texto_repartidor(repartidor: str, entregas: int, url: str) -> str:
     cantidad = f"{entregas} entrega" if entregas == 1 else f"{entregas} entregas"
     return (
         f"Hola {repartidor}, esta es tu ruta de hoy ({cantidad}): {url}. "
-        "Tocá Entregado o No pude en cada parada. Si te quedás sin señal, igual funciona."
+        "Tocá Entregado o No entregado en cada parada. Si te quedás sin señal, igual funciona."
     )
 
 

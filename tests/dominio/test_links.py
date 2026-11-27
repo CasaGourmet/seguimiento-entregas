@@ -50,7 +50,7 @@ def test_texto_del_repartidor_es_el_aprobado_en_rn_17() -> None:
     texto = texto_repartidor("Repartidor Uno", 5, "https://ejemplo.test/r/abc")
     assert texto == (
         "Hola Repartidor Uno, esta es tu ruta de hoy (5 entregas): https://ejemplo.test/r/abc. "
-        "Tocá Entregado o No pude en cada parada. Si te quedás sin señal, igual funciona."
+        "Tocá Entregado o No entregado en cada parada. Si te quedás sin señal, igual funciona."
     )
 
 

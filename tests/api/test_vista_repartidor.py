@@ -1,0 +1,183 @@
+"""HU-08: lo que el celular del repartidor ve de su ruta, contra Postgres real."""
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, time
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from seguimiento.api.limite import limitador_publico
+from seguimiento.api.main import app
+from seguimiento.api.paradas import ahora
+from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago
+from seguimiento.infra.db import get_session
+from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.servicio_links import crear_link_repartidor
+
+pytestmark = pytest.mark.integracion
+
+MEDIODIA = datetime(2026, 11, 24, 15, 0, tzinfo=UTC)  # 12:00 ART del día de la ruta
+
+
+@pytest.fixture
+def cliente(engine: Engine) -> Iterator[TestClient]:
+    def sesion() -> Iterator[Session]:
+        with Session(engine) as s:
+            yield s
+
+    limitador_publico.reiniciar()
+    app.dependency_overrides[get_session] = sesion
+    app.dependency_overrides[ahora] = lambda: MEDIODIA
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def _parada(s: Session, ruta: Ruta, orden: int, **campos: object) -> Parada:
+    pedido = Pedido(
+        comprobante=f"FA9999-{ruta.id:03d}{orden:04d}",
+        nombre=campos.pop("cliente", f"Cliente Ficticio {orden}"),
+        telefono=campos.pop("telefono", None),
+    )
+    s.add(pedido)
+    s.flush()
+    parada = Parada(ruta_id=ruta.id, pedido_id=pedido.id, orden=orden, **campos)
+    s.add(parada)
+    return parada
+
+
+@pytest.fixture
+def token(engine: Engine) -> str:
+    """Ruta ficticia: viaje previo (orden 0), una en efectivo, una llegando, una quitada."""
+    with Session(engine) as s:
+        ruta = Ruta(fecha=date(2026, 11, 24), repartidor="Repartidor Uno")
+        s.add(ruta)
+        s.flush()
+        # A propósito fuera de orden: la API ordena por `orden`.
+        _parada(
+            s, ruta, 3, direccion="Calle Tres 3", localidad="Pilar", estado=EstadoParada.EN_CAMINO,
+            hora_aprox=time(11, 30), forma_pago=FormaPago.EFECTIVO, cobro=Cobro.NO_APLICA,
+            comentario="Dejar con el portero\nllamar antes", telefono="11 5555-0003",
+        )  # fmt: skip
+        _parada(
+            s, ruta, 1, direccion="Calle Uno 1", localidad="Olivos",
+            estado=EstadoParada.ENTREGADA, hora_aprox=time(9, 30),
+            forma_pago=FormaPago.EFECTIVO, cobro=Cobro.SI,
+        )  # fmt: skip
+        _parada(
+            s, ruta, 2, direccion="Calle Dos 2", localidad="Béccar",
+            estado=EstadoParada.LLEGANDO, hora_aprox=time(10, 15),
+            forma_pago=FormaPago.TRANSFERENCIA, telefono="11 5555-0002",
+        )  # fmt: skip
+        _parada(s, ruta, 4, direccion="Calle Cuatro 4", estado=EstadoParada.QUITADA)
+        _parada(s, ruta, 0, direccion="Depósito", estado=EstadoParada.ENTREGADA)
+        s.flush()
+        link = crear_link_repartidor(s, ruta.id, MEDIODIA).link
+        s.commit()
+        return link.token
+
+
+def test_las_paradas_vienen_en_orden_y_sin_las_quitadas(cliente: TestClient, token: str) -> None:
+    r = cliente.get(f"/api/repartidor/{token}/paradas")
+    assert r.status_code == 200
+    assert [p["orden"] for p in r.json()["paradas"]] == [0, 1, 2, 3]
+
+
+def test_cada_parada_trae_lo_que_el_repartidor_necesita(cliente: TestClient, token: str) -> None:
+    paradas = cliente.get(f"/api/repartidor/{token}/paradas").json()["paradas"]
+    tres = paradas[3]
+    assert tres["hora"] == "11:30"
+    assert tres["cliente"] == "Cliente Ficticio 3"
+    assert tres["direccion"] == "Calle Tres 3"
+    assert tres["localidad"] == "Pilar"
+    assert tres["telefono"] == "11 5555-0003"
+    assert tres["telefono_url"] == "tel:+541155550003"
+    assert tres["comentario"] == "Dejar con el portero\nllamar antes"  # completo, tal cual
+    assert tres["maps_url"].startswith("https://www.google.com/maps/dir/?api=1&destination=")
+    assert "Calle%20Tres%203%2C%20Pilar%2C%20Buenos%20Aires%2C%20Argentina" in tres["maps_url"]
+    assert tres["estado"] == "EN_CAMINO"
+    assert tres["estado_texto"] == "En camino"
+
+
+def test_cobrar_efectivo_solo_en_las_abiertas_de_efectivo(cliente: TestClient, token: str) -> None:
+    paradas = {
+        p["orden"]: p for p in cliente.get(f"/api/repartidor/{token}/paradas").json()["paradas"]
+    }
+    assert paradas[3]["cobrar_efectivo"] is True
+    assert paradas[2]["cobrar_efectivo"] is False  # transferencia
+    assert paradas[1]["cobrar_efectivo"] is False  # efectivo, pero ya entregada
+    assert paradas[1]["cobro"] == "SI"
+
+
+def test_la_llegando_viene_marcada(cliente: TestClient, token: str) -> None:
+    datos = cliente.get(f"/api/repartidor/{token}/paradas").json()
+    llegando = next(p for p in datos["paradas"] if p["estado"] == "LLEGANDO")
+    assert datos["llegando_id"] == llegando["id"]
+
+
+def test_sin_llegando_no_hay_marca(cliente: TestClient, engine: Engine, token: str) -> None:
+    with Session(engine) as s:
+        for p in s.query(Parada).filter(Parada.estado == EstadoParada.LLEGANDO):
+            p.estado = EstadoParada.EN_CAMINO
+        s.commit()
+    assert cliente.get(f"/api/repartidor/{token}/paradas").json()["llegando_id"] is None
+
+
+def test_datos_faltantes_no_rompen_la_vista(cliente: TestClient, token: str) -> None:
+    primera = cliente.get(f"/api/repartidor/{token}/paradas").json()["paradas"][0]
+    assert primera["telefono"] is None
+    assert primera["telefono_url"] is None
+    assert primera["comentario"] is None
+    assert primera["hora"] is None
+    assert primera["localidad"] is None
+
+
+def test_encabezado_con_la_ruta_y_el_repartidor(cliente: TestClient, token: str) -> None:
+    ruta = cliente.get(f"/api/repartidor/{token}/paradas").json()["ruta"]
+    assert ruta == {"fecha": "2026-11-24", "repartidor": "Repartidor Uno"}
+
+
+def test_no_se_cachea_y_no_se_filtra_el_pedido(cliente: TestClient, token: str) -> None:
+    r = cliente.get(f"/api/repartidor/{token}/paradas")
+    assert r.headers["cache-control"] == "no-store"
+    assert "FA9999" not in r.text  # el comprobante no es asunto del repartidor
+
+
+def test_un_link_invalido_responde_igual_que_en_ruta(cliente: TestClient) -> None:
+    falso = "z" * 22
+    r = cliente.get(f"/api/repartidor/{falso}/paradas")
+    assert r.status_code == 404
+    assert r.json() == cliente.get(f"/api/repartidor/{falso}/ruta").json()
+
+
+def test_link_vencido_ya_no_muestra_nada(cliente: TestClient, token: str) -> None:
+    app.dependency_overrides[ahora] = lambda: datetime(2026, 11, 25, 3, 0, 0, tzinfo=UTC)
+    assert cliente.get(f"/api/repartidor/{token}/paradas").status_code == 404
+
+
+def test_la_pantalla_abre_sin_sesion_y_no_lleva_el_token(cliente: TestClient, token: str) -> None:
+    r = cliente.get(f"/r/{token}")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert "noindex" in r.headers["x-robots-tag"]
+    assert token not in r.text  # el token se lee de la dirección, no del HTML
+
+
+def test_la_pantalla_es_igual_con_cualquier_token(cliente: TestClient, token: str) -> None:
+    assert cliente.get(f"/r/{token}").text == cliente.get("/r/" + "z" * 22).text
+
+
+def test_la_pantalla_cumple_lo_pedido_para_el_celular(cliente: TestClient, token: str) -> None:
+    html = cliente.get(f"/r/{token}").text
+    assert 'name="viewport"' in html and "width=device-width" in html
+    assert 'lang="es"' in html
+    assert "COBRAR EFECTIVO" in html
+    assert "min-height:48px" in html.replace(" ", "")
+    assert "scrollIntoView" in html
+    assert "Abrir en Maps" in html
+    # Sin Entregado / No pude: registrar entregas es HU-09 y HU-10.
+    assert "Entregado" not in html.replace("Entregada", "")
+    assert "No pude" not in html

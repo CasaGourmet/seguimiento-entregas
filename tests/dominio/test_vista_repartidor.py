@@ -1,0 +1,76 @@
+"""HU-08: textos y enlaces de la vista del repartidor (SRS RF-16, RF-21)."""
+
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from seguimiento.dominio.entidades import EstadoParada, FormaPago
+from seguimiento.dominio.vista_repartidor import cobrar_efectivo, url_maps, url_telefono
+
+
+def _destino(url: str) -> str:
+    return parse_qs(urlsplit(url).query)["destination"][0]
+
+
+def test_maps_navega_hacia_direccion_localidad_buenos_aires_argentina() -> None:
+    url = url_maps("Av. Corrientes 1234, piso 2", "Olivos")
+    partes = urlsplit(url)
+    assert (partes.scheme, partes.netloc, partes.path) == ("https", "www.google.com", "/maps/dir/")
+    assert _destino(url) == "Av. Corrientes 1234, piso 2, Olivos, Buenos Aires, Argentina"
+    assert parse_qs(partes.query)["api"] == ["1"]
+
+
+def test_maps_codifica_acentos_y_signos_que_romperian_el_enlace() -> None:
+    url = url_maps("Camino de la Ñandú #5 & 6", "Béccar")
+    assert " " not in url
+    assert "&6" not in url
+    assert _destino(url) == "Camino de la Ñandú #5 & 6, Béccar, Buenos Aires, Argentina"
+
+
+def test_maps_sin_localidad_usa_solo_la_direccion() -> None:
+    assert _destino(url_maps("Calle Falsa 123", None)) == "Calle Falsa 123, Buenos Aires, Argentina"
+    assert _destino(url_maps("Calle Falsa 123", "  ")) == "Calle Falsa 123, Buenos Aires, Argentina"
+
+
+@pytest.mark.parametrize("direccion", [None, "", "   "])
+def test_maps_sin_direccion_no_hay_enlace(direccion: str | None) -> None:
+    assert url_maps(direccion, "Olivos") is None
+
+
+@pytest.mark.parametrize(
+    ("crudo", "esperado"),
+    [
+        ("11 5555-0000", "tel:+541155550000"),
+        ("(011) 15-5555-0000", "tel:+541155550000"),
+        ("+54 9 11 5555 0000", "tel:+541155550000"),
+        ("4444-5555", "tel:44445555"),  # sin código de área: igual se puede tocar para llamar
+        ("sin dato", None),
+        ("", None),
+        (None, None),
+        ("123", None),
+    ],
+)
+def test_telefono_se_toca_para_llamar(crudo: str | None, esperado: str | None) -> None:
+    assert url_telefono(crudo) == esperado
+
+
+@pytest.mark.parametrize(
+    ("estado", "esperado"),
+    [
+        (EstadoParada.PROGRAMADA, True),
+        (EstadoParada.EN_CAMINO, True),
+        (EstadoParada.LLEGANDO, True),
+        (EstadoParada.ENTREGADA, False),
+        (EstadoParada.NO_ENTREGADA, False),
+        (EstadoParada.QUITADA, False),
+    ],
+)
+def test_cobrar_efectivo_solo_en_paradas_abiertas_de_efectivo(
+    estado: EstadoParada, esperado: bool
+) -> None:
+    assert cobrar_efectivo(FormaPago.EFECTIVO, estado) is esperado
+
+
+@pytest.mark.parametrize("pago", [FormaPago.TRANSFERENCIA, FormaPago.ABONADO, FormaPago.SIN_DATO])
+def test_cobrar_efectivo_no_aparece_si_no_es_efectivo(pago: FormaPago) -> None:
+    assert cobrar_efectivo(pago, EstadoParada.LLEGANDO) is False

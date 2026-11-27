@@ -1,7 +1,8 @@
-"""Tablero del día y salida de ruta (HU-03, HU-04).
+"""Tablero del día, salida de ruta y cierre en tanda (HU-03, HU-04, HU-07).
 
 La API vive en `/api/panel/tablero` detrás de la sesión (RF-01) y la pantalla en `/tablero`.
-La pantalla vuelve a pedir los datos cada 30 segundos (RF-11). Marcar la salida exige CSRF.
+La pantalla vuelve a pedir los datos cada 30 segundos (RF-11). Marcar la salida y cerrar la
+ruta exigen CSRF.
 """
 
 from datetime import date, time
@@ -19,8 +20,8 @@ from seguimiento.api.acceso import (
     _sesion_de,
     exigir_sesion_api,
 )
-from seguimiento.dominio.entidades import OrigenEvento
-from seguimiento.dominio.recorrido import RutaYaSalio
+from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
+from seguimiento.dominio.recorrido import NadaParaCerrar, RutaYaSalio
 from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
     TEXTO_ESTADO,
@@ -31,7 +32,7 @@ from seguimiento.dominio.tablero import (
 )
 from seguimiento.dominio.tiempo import a_art
 from seguimiento.infra.modelos import Usuario
-from seguimiento.infra.servicio_recorrido import salir_ruta
+from seguimiento.infra.servicio_recorrido import cerrar_ruta_en_tanda, salir_ruta
 from seguimiento.infra.servicio_tablero import ParadaDelDia, RutaDelDia, tablero_del_dia
 
 router = APIRouter(prefix="/api/panel/tablero", tags=["tablero"])
@@ -73,6 +74,7 @@ def _ruta(r: RutaDelDia) -> dict[str, Any]:
         "estado_texto": _TEXTO_RUTA[r.estado.value],
         "salida_automatica": r.salida_automatica,
         "total": len(r.paradas),
+        "abiertas": conteo[EstadoParada.EN_CAMINO] + conteo[EstadoParada.LLEGANDO],
         "conteo": {estado.value: n for estado, n in conteo.items()},
         "resumen": resumen_estados(conteo),
         "ordenes_faltantes": faltantes,
@@ -115,6 +117,29 @@ def post_salida(ruta_id: int, sesion: SesionDep, ahora: RelojDep, usuario: Usuar
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
 
 
+@router.post("/rutas/{ruta_id}/cerrar")
+def post_cerrar(
+    ruta_id: int, sesion: SesionDep, ahora: RelojDep, usuario: UsuarioDep
+) -> dict[str, int]:
+    """Marca como entregadas todas las paradas abiertas de la ruta (CU-12).
+
+    Todo en una sola transacción: o pasan todas, o no cambia ninguna. Si no queda ninguna
+    abierta (por ejemplo, un segundo clic o una ruta que no salió) responde 409.
+    """
+    try:
+        eventos = cerrar_ruta_en_tanda(
+            sesion, ruta_id, OrigenEvento.PANEL, ahora, usuario_id=usuario.id
+        )
+        sesion.commit()
+    except LookupError as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except NadaParaCerrar as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    return {"cerradas": sum(1 for e in eventos if e.estado_nuevo is EstadoParada.ENTREGADA)}
+
+
 _PAGINA = """<h1>Tablero del día</h1>
 <p><a href="/">Volver al panel</a></p>
 <div class="barra">
@@ -125,6 +150,8 @@ _PAGINA = """<h1>Tablero del día</h1>
 </div>
 <div id="aviso-error" class="error" hidden></div>
 <div id="aviso-salida" class="error" role="alert" hidden></div>
+<div id="aviso-cierre" class="error" role="alert" hidden></div>
+<div id="resultado-cierre" class="ok" role="status" hidden></div>
 <div id="rutas"></div>
 <style>
 body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
@@ -142,6 +169,7 @@ th{background:#fafafa}
 .e-ENTREGADA{color:#1b6e2f}.e-NO_ENTREGADA{color:#b00020;font-weight:600}
 .e-LLEGANDO{color:#0b57d0;font-weight:600}.e-QUITADA{color:#888;text-decoration:line-through}
 .a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#888}.a-ENVIADO{color:#1b6e2f}
+.ok{color:#1b6e2f;margin:.4rem 0}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
 </style>
 <script>
@@ -149,6 +177,7 @@ const $ = (id) => document.getElementById(id);
 const hoy = document.body.dataset.hoy;
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const salidasPendientes = new Set();
+const cierresPendientes = new Set();
 function el(tag, texto, clase) {
   const e = document.createElement(tag);
   if (texto !== undefined && texto !== null) e.textContent = texto;
@@ -186,6 +215,43 @@ async function marcarSalida(ruta, boton) {
     if (actual) actual.disabled = false;
   }
 }
+async function cerrarRuta(ruta, boton) {
+  const n = ruta.abiertas;
+  const que = n === 1 ? 'Queda 1 parada abierta' : `Quedan ${n} paradas abiertas`;
+  if (!window.confirm(`${que} (en camino o llegando) en la ruta de ${ruta.repartidor}. ` +
+    '¿Marcar todas como entregadas y cerrar la ruta?')) return;
+  const error = $('aviso-cierre');
+  const resultado = $('resultado-cierre');
+  error.hidden = true;
+  resultado.hidden = true;
+  cierresPendientes.add(ruta.id);
+  boton.disabled = true;
+  try {
+    const respuesta = await fetch(`/api/panel/tablero/rutas/${ruta.id}/cerrar`, {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf },
+    });
+    if (respuesta.status === 401) { location.href = '/login'; return; }
+    if (!respuesta.ok && respuesta.status !== 409) throw new Error();
+    await cargar();
+    if (respuesta.status === 409) {
+      error.textContent = 'Ya no quedaba ninguna parada abierta en esa ruta.';
+      error.hidden = false;
+    } else {
+      const { cerradas } = await respuesta.json();
+      resultado.textContent = cerradas === 1
+        ? `Se marcó 1 parada como entregada de la ruta de ${ruta.repartidor}.`
+        : `Se marcaron ${cerradas} paradas como entregadas de la ruta de ${ruta.repartidor}.`;
+      resultado.hidden = false;
+    }
+  } catch (e) {
+    error.textContent = 'No se pudo cerrar la ruta. Revisá el estado antes de reintentar.';
+    error.hidden = false;
+  } finally {
+    cierresPendientes.delete(ruta.id);
+    const actual = document.querySelector(`button[data-cierre-ruta="${ruta.id}"]`);
+    if (actual) actual.disabled = false;
+  }
+}
 function dibujarRuta(r) {
   const s = el('section');
   const salida = r.salida ? `salida ${r.salida}` : 'sin hora de salida';
@@ -200,6 +266,14 @@ function dibujarRuta(r) {
     boton.dataset.salidaRuta = r.id;
     boton.disabled = salidasPendientes.has(r.id);
     boton.addEventListener('click', () => marcarSalida(r, boton));
+    s.appendChild(boton);
+  }
+  if (r.abiertas > 0 && r.estado === 'EN_CAMINO') {
+    const boton = el('button', 'Marcar el resto como entregado');
+    boton.type = 'button';
+    boton.dataset.cierreRuta = r.id;
+    boton.disabled = cierresPendientes.has(r.id);
+    boton.addEventListener('click', () => cerrarRuta(r, boton));
     s.appendChild(boton);
   }
   const t = el('table');

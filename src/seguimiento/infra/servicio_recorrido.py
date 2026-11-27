@@ -135,6 +135,25 @@ def salir_ruta(
     return _guardar(sesion, ruta, recorrido, nuevos)
 
 
+def cerrar_ruta_en_tanda(
+    sesion: Session,
+    ruta_id: int,
+    origen: OrigenEvento,
+    recibido_en: datetime,
+    *,
+    usuario_id: int | None = None,
+) -> list[Evento]:
+    """CU-12: todas las paradas abiertas pasan a ENTREGADA y la ruta queda CERRADA.
+
+    No toca `parada.cobro`: en efectivo ya está en SIN_DATO desde la importación y el cobro
+    solo lo carga el repartidor o se edita a mano (RN-13). Lanza `NadaParaCerrar` si no queda
+    ninguna abierta (por ejemplo, un segundo clic), sin escribir nada.
+    """
+    ruta, recorrido = _cargar(sesion, ruta_id)
+    nuevos = recorrido.cerrar_resto(origen, recibido_en, usuario_id=usuario_id)
+    return _guardar(sesion, ruta, recorrido, nuevos)
+
+
 def cambiar_estado(
     sesion: Session,
     parada_id: int,

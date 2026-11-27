@@ -12,7 +12,7 @@ from seguimiento.dominio.entidades import (
     OrigenEvento,
 )
 from seguimiento.dominio.maquina_estados import TransicionInvalida
-from seguimiento.dominio.recorrido import Recorrido
+from seguimiento.dominio.recorrido import NadaParaCerrar, Recorrido
 
 E = EstadoParada
 O = OrigenEvento  # noqa: E741
@@ -402,3 +402,92 @@ def test_reconstruir_rechaza_eventos_de_paradas_desconocidas() -> None:
     r, _ = _ruta((1,))
     with pytest.raises(ValueError, match="desconocida"):
         Recorrido.reconstruir(r.fecha_ruta, {}, r.eventos, salio=False)
+
+
+# --- HU-07 / CU-12: cerrar la ruta en tanda ---------------------------------------------
+
+
+def test_cerrar_el_resto_entrega_todas_las_abiertas_y_cierra_la_ruta() -> None:
+    r, reloj = _ruta((1, 2, 3, 4, 5))
+    r.salir(O.PANEL, reloj())
+    assert r.cantidad_abiertas == 5
+
+    eventos = r.cerrar_resto(O.PANEL, reloj(), usuario_id=7)
+
+    assert [(e.parada_id, e.estado_anterior, e.estado_nuevo) for e in eventos] == [
+        (10, E.LLEGANDO, E.ENTREGADA),
+        (20, E.EN_CAMINO, E.ENTREGADA),
+        (30, E.EN_CAMINO, E.ENTREGADA),
+        (40, E.EN_CAMINO, E.ENTREGADA),
+        (50, E.EN_CAMINO, E.ENTREGADA),
+    ]
+    assert {e.origen for e in eventos} == {O.PANEL}
+    assert {e.usuario_id for e in eventos} == {7}
+    assert set(_estados(r).values()) == {E.ENTREGADA}
+    assert r.estado_ruta is EstadoRuta.CERRADA
+    assert r.cantidad_abiertas == 0
+
+
+def test_cerrar_el_resto_no_toca_las_ya_cerradas_ni_las_quitadas() -> None:
+    r, reloj = _ruta((1, 2, 3, 4))
+    r.salir(O.PANEL, reloj())
+    r.cambiar(10, E.ENTREGADA, O.REPARTIDOR, reloj())
+    r.cambiar(20, E.NO_ENTREGADA, O.REPARTIDOR, reloj(), motivo=MotivoNoEntrega.NO_HABIA_NADIE)
+
+    eventos = r.cerrar_resto(O.PANEL, reloj())
+
+    assert [e.parada_id for e in eventos] == [30, 40]
+    assert _estados(r) == {1: E.ENTREGADA, 2: E.NO_ENTREGADA, 3: E.ENTREGADA, 4: E.ENTREGADA}
+    assert r.estado_ruta is EstadoRuta.CERRADA
+
+
+def test_cerrar_el_resto_sigue_el_orden_guardado_aunque_falte_el_1() -> None:
+    # En las hojas reales el orden 1 puede no ser un pedido: la numeración tiene huecos.
+    r, reloj = _ruta((4, 2, 7))
+    r.salir(O.PANEL, reloj())
+
+    eventos = r.cerrar_resto(O.PANEL, reloj())
+
+    assert [r.paradas[e.parada_id] for e in eventos] == [2, 4, 7]
+    assert r.estado_ruta is EstadoRuta.CERRADA
+
+
+def test_cerrar_el_resto_deja_el_historial_valido_y_sin_llegando() -> None:
+    r, reloj = _ruta((1, 2, 3))
+    r.salir(O.PANEL, reloj())
+    r.cerrar_resto(O.PANEL, reloj())
+    assert _llegando(r) == []
+    # Cada parada: PROGRAMADA -> EN_CAMINO -> (LLEGANDO ->) ENTREGADA, y nada más.
+    assert [e.estado_nuevo for e in r.historial(10)] == [
+        E.PROGRAMADA,
+        E.EN_CAMINO,
+        E.LLEGANDO,
+        E.ENTREGADA,
+    ]
+    assert [e.estado_nuevo for e in r.historial(30)] == [E.PROGRAMADA, E.EN_CAMINO, E.ENTREGADA]
+
+
+def test_cerrar_el_resto_sin_paradas_abiertas_se_rechaza_sin_cambiar_nada() -> None:
+    r, reloj = _ruta((1, 2))
+    r.salir(O.PANEL, reloj())
+    r.cerrar_resto(O.PANEL, reloj())
+    antes = list(r.eventos)
+    with pytest.raises(NadaParaCerrar):
+        r.cerrar_resto(O.PANEL, reloj())
+    assert r.eventos == antes
+
+
+def test_cerrar_el_resto_de_una_ruta_que_no_salio_se_rechaza() -> None:
+    r, reloj = _ruta((1, 2))
+    with pytest.raises(NadaParaCerrar):
+        r.cerrar_resto(O.PANEL, reloj())
+    assert r.estado_ruta is EstadoRuta.PROGRAMADA
+
+
+def test_despues_de_cerrar_el_panel_puede_corregir_una_parada_y_reabre_la_ruta() -> None:
+    r, reloj = _ruta((1, 2))
+    r.salir(O.PANEL, reloj())
+    r.cerrar_resto(O.PANEL, reloj())
+    r.cambiar(20, E.EN_CAMINO, O.PANEL, reloj())  # CU-10: el panel corrige sin plazo
+    assert r.estado_ruta is EstadoRuta.EN_CAMINO
+    assert r.estado(20) is E.LLEGANDO  # RN-12 vuelve a elegir la próxima

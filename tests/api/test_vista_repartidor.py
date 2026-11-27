@@ -178,7 +178,7 @@ def test_la_pantalla_cumple_lo_pedido_para_el_celular(cliente: TestClient, token
     assert "min-height:48px" in html.replace(" ", "")
     assert "scrollIntoView" in html
     assert "Abrir en Maps" in html
-    # "No pude" (HU-10) y "Deshacer" (HU-11) vienen después.
+    # El botón se llama "No entregado", no "No pude". "Deshacer" (HU-11) viene después.
     assert "No pude" not in html
     assert "Deshacer" not in html
 
@@ -194,3 +194,20 @@ def test_la_pantalla_registra_la_entrega_al_instante_y_pregunta_el_cobro(
     assert "id_accion" in html and "randomUUID" in html  # clave de la acción, del celular
     assert "ocurrido_en" in html  # hora del celular (RN-20)
     assert "min-height:56px" in html.replace(" ", "")  # botón grande, fácil de tocar
+
+
+def test_la_pantalla_pide_el_motivo_de_la_no_entrega(cliente: TestClient, token: str) -> None:
+    html = cliente.get(f"/r/{token}").text
+    assert '"No entregado"' in html  # el botón de la parada, junto a "Entregado"
+    for motivo in (
+        "No había nadie",
+        "Dirección incorrecta o no encontrada",
+        "Rechazó el pedido",
+        "Otro",
+    ):
+        assert f"{motivo}</label>" in html
+    for valor in ("NO_HABIA_NADIE", "DIRECCION_INCORRECTA", "RECHAZO", "OTRO"):
+        assert f'value="{valor}"' in html
+    assert 'id="motivo-confirmar"' in html and "disabled" in html  # sin motivo no se confirma
+    assert ">Volver<" in html  # Volver no marca nada
+    assert "NO_ENTREGADA" in html and "No entregada" in html  # se ve al instante (RNF-07)

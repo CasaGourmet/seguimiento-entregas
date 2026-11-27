@@ -6,8 +6,9 @@
   link sirve. Así un link inexistente, vencido o revocado se ve igual que uno bueno hasta ahí
   (RNF-18) y la página no queda guardada con un token adentro.
 
-La pantalla registra entregas con "Entregado" y "¿Cobraste?" (HU-09, `acciones_repartidor`).
-"No pude" (HU-10), deshacer (HU-11) y trabajar sin señal (HU-12) vienen después.
+La pantalla registra el resultado de cada parada con "Entregado" (y "¿Cobraste?" si es efectivo,
+HU-09) o "No entregado" con su motivo (HU-10), por `acciones_repartidor`. Deshacer (HU-11) y
+trabajar sin señal (HU-12) vienen después.
 """
 
 from typing import Any
@@ -138,11 +139,23 @@ button.grande{display:block;width:100%;min-height:56px;margin-top:12px;border:0;
 background:var(--verde);color:#fff;font-size:1.25rem;font-weight:800}
 button.secundario{background:#fff;color:var(--texto);border:2px solid var(--borde)}
 button.no{background:var(--rojo)}
+.acciones{display:flex;gap:8px;margin-top:12px}
+.acciones button.grande{flex:1 1 0;margin-top:0;font-size:1.125rem}
+button.grande:disabled{background:#c9c9c9;color:#4a4a4a;cursor:not-allowed}
 #cobro{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
 padding:16px;background:rgba(0,0,0,.6)}
 #cobro[hidden]{display:none}
 #cobro .caja{width:100%;max-width:24rem;padding:20px;border-radius:12px;background:#fff}
-#cobro h2{margin:0 0 4px;font-size:1.5rem}
+#cobro h2,#motivo h2{margin:0 0 4px;font-size:1.5rem}
+#motivo{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-start;
+justify-content:center;padding:16px;background:rgba(0,0,0,.6);overflow-y:auto}
+#motivo[hidden]{display:none}
+#motivo .caja{width:100%;max-width:24rem;padding:20px;border-radius:12px;background:#fff}
+#motivo label.opcion{display:flex;align-items:center;gap:12px;min-height:56px;margin:8px 0 0;
+padding:8px 12px;border:2px solid var(--borde);border-radius:10px;font-size:1.125rem}
+#motivo label.opcion input{width:24px;height:24px;flex:none}
+#motivo textarea{display:block;width:100%;min-height:96px;margin-top:8px;padding:8px;
+font:inherit;border:2px solid var(--borde);border-radius:10px}
 </style></head><body>
 <header><h1>Mi recorrido</h1><p id="encabezado"></p></header>
 <main><p id="mensaje" role="status">Cargando tu ruta...</p>
@@ -152,6 +165,23 @@ padding:16px;background:rgba(0,0,0,.6)}
 <button type="button" class="grande" id="cobro-si">Sí</button>
 <button type="button" class="grande no" id="cobro-no">No</button>
 <button type="button" class="grande secundario" id="cobro-volver">Volver</button></div></div>
+<div id="motivo" role="dialog" aria-modal="true" aria-labelledby="motivo-titulo" hidden>
+<div class="caja"><h2 id="motivo-titulo">No entregado</h2><p id="motivo-cliente"></p>
+<fieldset style="border:0;margin:0;padding:0"><legend>¿Por qué no se pudo entregar?</legend>
+<label class="opcion">
+<input type="radio" name="motivo" value="NO_HABIA_NADIE">No había nadie</label>
+<label class="opcion">
+<input type="radio" name="motivo" value="DIRECCION_INCORRECTA">
+Dirección incorrecta o no encontrada</label>
+<label class="opcion">
+<input type="radio" name="motivo" value="RECHAZO">Rechazó el pedido</label>
+<label class="opcion">
+<input type="radio" name="motivo" value="OTRO">Otro</label></fieldset>
+<label id="motivo-nota-caja" hidden>Contanos qué pasó (obligatorio)
+<textarea id="motivo-nota" maxlength="1000"></textarea></label>
+<button type="button" class="grande no" id="motivo-confirmar" disabled>
+Confirmar: no entregado</button>
+<button type="button" class="grande secundario" id="motivo-volver">Volver</button></div></div>
 <script>
 (function () {
   var token = location.pathname.split("/").filter(Boolean).pop();
@@ -167,6 +197,7 @@ padding:16px;background:rgba(0,0,0,.6)}
   var enviando = false;
   var linkMuerto = false;
   var paradaEnCobro = null;
+  var paradaEnMotivo = null;
   var SIN_LINK = "Link no disponible. Pedile uno nuevo a Casa Gourmet.";
 
   function el(tag, clase, texto) {
@@ -207,9 +238,10 @@ padding:16px;background:rgba(0,0,0,.6)}
     return servidor.paradas.map(function (original) {
       var a = pendientes[original.id];
       if (!a) return original;
+      var fallida = a.cuerpo.estado === "NO_ENTREGADA";
       var p = Object.assign({}, original, {
-        estado: "ENTREGADA", estado_texto: "Entregada", cobrar_efectivo: false,
-        puede_entregar: false, pendiente: true
+        estado: a.cuerpo.estado, estado_texto: fallida ? "No entregada" : "Entregada",
+        cobrar_efectivo: false, puede_entregar: false, pendiente: true
       });
       if (a.cuerpo.cobrado === true) p.cobro = "SI";
       if (a.cuerpo.cobrado === false) p.cobro = "NO";
@@ -244,10 +276,16 @@ padding:16px;background:rgba(0,0,0,.6)}
     if (botones.firstChild) li.appendChild(botones);
     if (!p.telefono_url && p.telefono) li.appendChild(el("p", "", "Teléfono: " + p.telefono));
     if (p.puede_entregar && !linkMuerto) {
+      var acciones = el("div", "acciones");
       var entregado = el("button", "grande entregar", "Entregado");
       entregado.type = "button";
       entregado.addEventListener("click", function () { tocarEntregado(p); });
-      li.appendChild(entregado);
+      var noEntregado = el("button", "grande no noentregar", "No entregado");
+      noEntregado.type = "button";
+      noEntregado.addEventListener("click", function () { tocarNoEntregado(p); });
+      acciones.appendChild(entregado);
+      acciones.appendChild(noEntregado);
+      li.appendChild(acciones);
     }
     return li;
   }
@@ -265,7 +303,7 @@ padding:16px;background:rgba(0,0,0,.6)}
 
   // --- Entregado y "¿Cobraste?" (CU-13, RN-13) ---------------------------------------------
   function tocarEntregado(p) {
-    if (!p.efectivo) return registrar(p, null);
+    if (!p.efectivo) return registrar(p, {estado: "ENTREGADA"});
     paradaEnCobro = p;
     document.getElementById("cobro-cliente").textContent = p.orden + ". " + (p.cliente || "");
     dialogo.hidden = false;
@@ -275,7 +313,7 @@ padding:16px;background:rgba(0,0,0,.6)}
     var p = paradaEnCobro;
     paradaEnCobro = null;
     dialogo.hidden = true;
-    if (p && cobrado !== undefined) registrar(p, cobrado);
+    if (p && cobrado !== undefined) registrar(p, {estado: "ENTREGADA", cobrado: cobrado});
   }
   document.getElementById("cobro-si").addEventListener("click", function () {
     responderCobro(true);
@@ -287,11 +325,51 @@ padding:16px;background:rgba(0,0,0,.6)}
     responderCobro(undefined);  // no marca nada: sin respuesta no se entrega
   });
 
-  function registrar(p, cobrado) {
+  // --- No entregado y su motivo (CU-14) ------------------------------------------------------
+  var opciones = document.querySelectorAll("#motivo input[name=motivo]");
+  var cajaNota = document.getElementById("motivo-nota-caja");
+  var nota = document.getElementById("motivo-nota");
+  var confirmar = document.getElementById("motivo-confirmar");
+  function motivoElegido() {
+    var elegido = document.querySelector("#motivo input[name=motivo]:checked");
+    return elegido ? elegido.value : null;
+  }
+  function revisarMotivo() {
+    var motivo = motivoElegido();
+    cajaNota.hidden = motivo !== "OTRO";
+    // Confirmar solo con motivo y, si es "Otro", con una nota escrita.
+    confirmar.disabled = !motivo || (motivo === "OTRO" && !nota.value.trim());
+  }
+  function tocarNoEntregado(p) {
+    paradaEnMotivo = p;
+    opciones.forEach(function (o) { o.checked = false; });
+    nota.value = "";
+    revisarMotivo();
+    document.getElementById("motivo-cliente").textContent = p.orden + ". " + (p.cliente || "");
+    document.getElementById("motivo").hidden = false;
+    opciones[0].focus();
+  }
+  opciones.forEach(function (o) { o.addEventListener("change", revisarMotivo); });
+  nota.addEventListener("input", revisarMotivo);
+  confirmar.addEventListener("click", function () {
+    var p = paradaEnMotivo;
+    var motivo = motivoElegido();
+    if (!p || !motivo || confirmar.disabled) return;
+    paradaEnMotivo = null;  // un solo toque: el botón no puede registrar dos veces
+    document.getElementById("motivo").hidden = true;
+    var cuerpo = {estado: "NO_ENTREGADA", motivo: motivo};
+    if (motivo === "OTRO") cuerpo.nota = nota.value.trim();
+    registrar(p, cuerpo);
+  });
+  document.getElementById("motivo-volver").addEventListener("click", function () {
+    paradaEnMotivo = null;  // no marca nada
+    document.getElementById("motivo").hidden = true;
+  });
+
+  function registrar(p, resultado) {
     // Un toque = una acción con su clave; si se reenvía, el servidor no la duplica (CU-17).
-    var cuerpo = {estado: "ENTREGADA", id_accion: nuevaClave(),
-      ocurrido_en: new Date().toISOString()};
-    if (cobrado !== null) cuerpo.cobrado = cobrado;
+    var cuerpo = Object.assign({id_accion: nuevaClave(), ocurrido_en: new Date().toISOString()},
+      resultado);
     cola.push({parada_id: p.id, orden: p.orden, cuerpo: cuerpo});
     dibujar(false);  // se ve al instante, sin esperar al servidor (RNF-07)
     enviar();

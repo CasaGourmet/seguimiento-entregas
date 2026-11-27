@@ -15,6 +15,7 @@ VALIDAS: set[tuple[EstadoParada | None, EstadoParada, OrigenEvento]] = {
     (None, E.PROGRAMADA, O.IMPORTACION),
     (E.PROGRAMADA, E.EN_CAMINO, O.PANEL),
     (E.PROGRAMADA, E.EN_CAMINO, O.AUTOMATICO),
+    (E.PROGRAMADA, E.EN_CAMINO, O.IMPORTACION),  # parada nueva en una ruta que ya salió (CU-03)
     (E.EN_CAMINO, E.LLEGANDO, O.AUTOMATICO),
     (E.LLEGANDO, E.EN_CAMINO, O.AUTOMATICO),
     *{
@@ -61,7 +62,7 @@ def test_cualquier_otra_transicion_se_rechaza_con_error_explicito(desde, hacia, 
 
 def test_la_tabla_cubre_todas_las_combinaciones_sin_ambiguedad() -> None:
     assert len(TODAS) == 7 * 6 * 4
-    assert len(VALIDAS) == 1 + 2 + 2 + 8 + 4 + 3 + 2 + 2
+    assert len(VALIDAS) == 1 + 3 + 2 + 8 + 4 + 3 + 2 + 2
 
 
 def test_no_entregada_exige_motivo() -> None:

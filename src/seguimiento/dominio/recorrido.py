@@ -51,7 +51,9 @@ class Recorrido:
         desconocidas = {e.parada_id for e in eventos} - recorrido.paradas.keys()
         if desconocidas:
             raise ValueError(f"Hay eventos de paradas desconocidas: {sorted(desconocidas)}")
-        recorrido.eventos = list(eventos)
+        # Un evento sin cambio de estado (anterior == nuevo) solo deja constancia de que la
+        # reimportación cambió datos de la parada (CU-03): no es parte del recorrido.
+        recorrido.eventos = [e for e in eventos if e.estado_anterior is not e.estado_nuevo]
         recorrido._salio = salio
         return recorrido
 
@@ -218,3 +220,48 @@ class Recorrido:
             self.eventos.append(evento)
             nuevos.append(evento)
         return nuevos
+
+    # --- reimportación (CU-03) -------------------------------------------
+
+    def reordenar(self, ordenes: Mapping[int, int]) -> None:
+        """Pone el orden nuevo de las paradas (id -> orden), sin repetir órdenes en la ruta."""
+        for parada_id in ordenes:
+            self._exigir(parada_id)
+        nuevos = {**self.paradas, **ordenes}
+        if len(set(nuevos.values())) != len(nuevos):
+            raise ValueError("El nuevo orden repite números dentro de la ruta")
+        self.paradas = nuevos
+
+    def quitar(self, parada_id: int, recibido_en: datetime) -> Evento:
+        """La parada ya no está en la hoja: pasa a QUITADA (no se borra)."""
+        return self._por_importacion(parada_id, EstadoParada.QUITADA, recibido_en)
+
+    def reaparecer(self, parada_id: int, recibido_en: datetime) -> Evento:
+        """Una parada QUITADA vuelve a la hoja: PROGRAMADA, o EN_CAMINO si la ruta ya salió."""
+        hacia = EstadoParada.EN_CAMINO if self._salio else EstadoParada.PROGRAMADA
+        return self._por_importacion(parada_id, hacia, recibido_en)
+
+    def alta_reimportada(self, parada_id: int, orden: int, recibido_en: datetime) -> list[Evento]:
+        """Parada nueva en una ruta existente: PROGRAMADA, y EN_CAMINO si la ruta ya salió."""
+        eventos = [self.alta(parada_id, orden, recibido_en)]
+        if self._salio:
+            eventos.append(self._por_importacion(parada_id, EstadoParada.EN_CAMINO, recibido_en))
+        return eventos
+
+    def reaplicar_llegando(self, recibido_en: datetime) -> list[Evento]:
+        """RN-12 después de quitar, agregar o reordenar paradas con la ruta en camino."""
+        return self._aplicar_rn12(recibido_en) if self._salio else []
+
+    def _por_importacion(
+        self, parada_id: int, hacia: EstadoParada, recibido_en: datetime
+    ) -> Evento:
+        evento = crear_evento(
+            self.historial(parada_id),
+            parada_id=parada_id,
+            hacia=hacia,
+            origen=OrigenEvento.IMPORTACION,
+            recibido_en=recibido_en,
+            fecha_ruta=self.fecha_ruta,
+        )
+        self.eventos.append(evento)
+        return evento

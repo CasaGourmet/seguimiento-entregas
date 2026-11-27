@@ -169,7 +169,7 @@ font:inherit;border:2px solid var(--borde);border-radius:10px}
 <div class="caja"><h2 id="motivo-titulo">No entregado</h2><p id="motivo-cliente"></p>
 <fieldset style="border:0;margin:0;padding:0"><legend>¿Por qué no se pudo entregar?</legend>
 <label class="opcion">
-<input type="radio" name="motivo" value="NO_HABIA_NADIE">No había nadie</label>
+<input type="radio" name="motivo" value="NO_HABIA_NADIE">No responde</label>
 <label class="opcion">
 <input type="radio" name="motivo" value="DIRECCION_INCORRECTA">
 Dirección incorrecta o no encontrada</label>

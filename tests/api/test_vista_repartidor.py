@@ -200,7 +200,7 @@ def test_la_pantalla_pide_el_motivo_de_la_no_entrega(cliente: TestClient, token:
     html = cliente.get(f"/r/{token}").text
     assert '"No entregado"' in html  # el botón de la parada, junto a "Entregado"
     for motivo in (
-        "No había nadie",
+        "No responde",
         "Dirección incorrecta o no encontrada",
         "Rechazó el pedido",
         "Otro",

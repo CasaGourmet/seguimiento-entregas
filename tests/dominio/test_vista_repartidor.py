@@ -5,7 +5,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from seguimiento.dominio.entidades import EstadoParada, FormaPago
-from seguimiento.dominio.vista_repartidor import cobrar_efectivo, url_maps, url_telefono
+from seguimiento.dominio.vista_repartidor import (
+    cobrar_efectivo,
+    puede_entregar,
+    url_maps,
+    url_telefono,
+)
 
 
 def _destino(url: str) -> str:
@@ -74,3 +79,18 @@ def test_cobrar_efectivo_solo_en_paradas_abiertas_de_efectivo(
 @pytest.mark.parametrize("pago", [FormaPago.TRANSFERENCIA, FormaPago.ABONADO, FormaPago.SIN_DATO])
 def test_cobrar_efectivo_no_aparece_si_no_es_efectivo(pago: FormaPago) -> None:
     assert cobrar_efectivo(pago, EstadoParada.LLEGANDO) is False
+
+
+@pytest.mark.parametrize(
+    ("estado", "esperado"),
+    [
+        (EstadoParada.PROGRAMADA, True),  # la primera entrega hace salir la ruta (HU-04)
+        (EstadoParada.EN_CAMINO, True),
+        (EstadoParada.LLEGANDO, True),
+        (EstadoParada.ENTREGADA, False),
+        (EstadoParada.NO_ENTREGADA, False),
+        (EstadoParada.QUITADA, False),
+    ],
+)
+def test_entregado_solo_en_paradas_abiertas(estado: EstadoParada, esperado: bool) -> None:
+    assert puede_entregar(estado) is esperado

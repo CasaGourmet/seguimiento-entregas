@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from itertools import count
 from uuid import uuid4
 
 import pytest
@@ -22,6 +23,7 @@ from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.dominio.recorrido import NadaParaCerrar
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
 from seguimiento.infra.servicio_recorrido import (
+    ClaveDeAccionUsada,
     alta_parada,
     cambiar_estado,
     cerrar_ruta_en_tanda,
@@ -33,6 +35,7 @@ pytestmark = pytest.mark.integracion
 E = EstadoParada
 O = OrigenEvento  # noqa: E741
 INICIO = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
+_NUMEROS = count(1)  # comprobantes ficticios únicos
 
 
 @pytest.fixture
@@ -45,13 +48,15 @@ def _momento(minutos: int) -> datetime:
     return INICIO + timedelta(minutes=minutos)
 
 
-def _armar_ruta(sesion: Session, cantidad: int = 3) -> tuple[int, list[int]]:
-    ruta = Ruta(fecha=date(2026, 11, 24), repartidor="Repartidor Uno")
+def _armar_ruta(
+    sesion: Session, cantidad: int = 3, repartidor: str = "Repartidor Uno"
+) -> tuple[int, list[int]]:
+    ruta = Ruta(fecha=date(2026, 11, 24), repartidor=repartidor)
     sesion.add(ruta)
     sesion.flush()
     ids = []
     for orden in range(1, cantidad + 1):
-        pedido = Pedido(comprobante=f"FA9999-0000000{orden}", nombre="Cliente Ficticio")
+        pedido = Pedido(comprobante=f"FA9999-{next(_NUMEROS):08d}", nombre="Cliente Ficticio")
         sesion.add(pedido)
         sesion.flush()
         parada = alta_parada(sesion, ruta.id, pedido.id, orden, _momento(orden))
@@ -249,8 +254,10 @@ def test_ruta_inexistente_se_informa(sesion: Session) -> None:
 # --- TT-10: idempotencia (CU-17) y deshacer del repartidor (CU-15) ---------------------------
 
 
-def _en_camino(sesion: Session, cantidad: int = 3) -> tuple[int, list[int]]:
-    ruta_id, ids = _armar_ruta(sesion, cantidad)
+def _en_camino(
+    sesion: Session, cantidad: int = 3, repartidor: str = "Repartidor Uno"
+) -> tuple[int, list[int]]:
+    ruta_id, ids = _armar_ruta(sesion, cantidad, repartidor)
     salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
     sesion.commit()
     return ruta_id, ids
@@ -279,6 +286,31 @@ def test_dos_claves_distintas_son_dos_acciones(sesion: Session) -> None:
     cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=uuid4())
     with pytest.raises(TransicionInvalida):
         cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(21), id_accion=uuid4())
+
+
+def test_una_clave_usada_en_otra_parada_es_un_conflicto_y_no_escribe(sesion: Session) -> None:
+    ruta_id, ids = _en_camino(sesion)
+    clave = uuid4()
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=clave)
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+    with pytest.raises(ClaveDeAccionUsada):
+        cambiar_estado(sesion, ids[1], E.ENTREGADA, O.REPARTIDOR, _momento(21), id_accion=clave)
+    sesion.rollback()
+    assert _contar_eventos(sesion) == antes
+    assert issubclass(ClaveDeAccionUsada, TransicionInvalida)  # el celular la descarta (409)
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_una_clave_usada_en_otra_ruta_tambien_es_un_conflicto(sesion: Session) -> None:
+    _ruta_id, ids = _en_camino(sesion)
+    _otra_ruta, otros = _en_camino(sesion, repartidor="Repartidor Dos")
+    clave = uuid4()
+    cambiar_estado(sesion, ids[0], E.ENTREGADA, O.REPARTIDOR, _momento(20), id_accion=clave)
+    sesion.commit()
+    with pytest.raises(ClaveDeAccionUsada):
+        cambiar_estado(sesion, otros[0], E.ENTREGADA, O.REPARTIDOR, _momento(21), id_accion=clave)
+    sesion.rollback()
 
 
 def test_la_base_rechaza_dos_eventos_con_la_misma_clave(sesion: Session) -> None:

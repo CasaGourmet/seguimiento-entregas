@@ -26,12 +26,17 @@ from seguimiento.dominio.entidades import (
 )
 from seguimiento.dominio.eventos import Evento as EventoDominio
 from seguimiento.dominio.eventos import hora_efectiva
+from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.dominio.recorrido import Recorrido
 from seguimiento.infra.modelos import Evento, Parada, Ruta
 
 
 class CobroInvalido(ValueError):
     """El dato de cobro no se corresponde con la forma de pago (RN-13)."""
+
+
+class ClaveDeAccionUsada(TransicionInvalida):
+    """El `id_accion` ya se usó en otra parada: no es un reenvío, es un conflicto (CU-17 FA-1)."""
 
 
 def _a_dominio(evento: Evento, ruta: Ruta) -> EventoDominio:
@@ -171,15 +176,23 @@ def cambiar_estado(
 ) -> list[Evento]:
     """Entregar, no entregar, deshacer, quitar...: el cambio pedido más lo que dispara RN-12.
 
-    Con `id_accion` es idempotente (CU-17): si esa acción ya se aplicó devuelve una lista
-    vacía y no escribe nada; un cambio real siempre devuelve al menos un evento.
+    Con `id_accion` es idempotente (CU-17): si esa acción ya se aplicó a esta parada devuelve
+    una lista vacía y no escribe nada; un cambio real siempre devuelve al menos un evento. Si
+    la clave ya se usó en otra parada (de esta ruta o de otra) lanza `ClaveDeAccionUsada`.
     """
     parada = sesion.get(Parada, parada_id)
     if parada is None or (ruta_autorizada is not None and parada.ruta_id != ruta_autorizada):
         raise LookupError(f"No existe la parada {parada_id}")
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
-    if id_accion is not None and recorrido.ya_aplicada(id_accion):
-        return []
+    if id_accion is not None:
+        # La clave es única en toda la base: se busca en todas las rutas, no solo en esta.
+        usada_en = sesion.scalars(
+            select(Evento.parada_id).where(Evento.id_accion == id_accion)
+        ).first()
+        if usada_en == parada_id:
+            return []
+        if usada_en is not None:
+            raise ClaveDeAccionUsada("Esa acción ya se registró en otra parada")
     cobro = None
     if origen is OrigenEvento.REPARTIDOR and hacia is EstadoParada.ENTREGADA:
         # Se lee con la ruta ya bloqueada, por si cambió desde la primera consulta.

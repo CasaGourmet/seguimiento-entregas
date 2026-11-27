@@ -178,6 +178,19 @@ def test_la_pantalla_cumple_lo_pedido_para_el_celular(cliente: TestClient, token
     assert "min-height:48px" in html.replace(" ", "")
     assert "scrollIntoView" in html
     assert "Abrir en Maps" in html
-    # Sin Entregado / No pude: registrar entregas es HU-09 y HU-10.
-    assert "Entregado" not in html.replace("Entregada", "")
+    # "No pude" (HU-10) y "Deshacer" (HU-11) vienen después.
     assert "No pude" not in html
+    assert "Deshacer" not in html
+
+
+def test_la_pantalla_registra_la_entrega_al_instante_y_pregunta_el_cobro(
+    cliente: TestClient, token: str
+) -> None:
+    html = cliente.get(f"/r/{token}").text
+    assert '"Entregado"' in html
+    assert ">¿Cobraste?<" in html
+    for boton in (">Sí<", ">No<", ">Volver<"):  # obligatoria: Volver no marca nada
+        assert boton in html
+    assert "id_accion" in html and "randomUUID" in html  # clave de la acción, del celular
+    assert "ocurrido_en" in html  # hora del celular (RN-20)
+    assert "min-height:56px" in html.replace(" ", "")  # botón grande, fácil de tocar

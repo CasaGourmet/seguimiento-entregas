@@ -83,6 +83,8 @@ class EventoHistorial(BaseModel):
     motivo: MotivoNoEntrega | None
     hora: datetime  # la del celular si es válida (RN-20), si no la de recepción
     recibido_en: datetime
+    # Reimportación (CU-03): campos de datos que cambiaron; el estado anterior y el nuevo coinciden.
+    campos_cambiados: list[str] = []
 
 
 def _hora(evento: Evento, fecha_ruta: date) -> datetime:
@@ -164,6 +166,7 @@ def get_historial(parada_id: int, sesion: SesionDep) -> list[EventoHistorial]:
             motivo=e.motivo,
             hora=_hora(e, ruta.fecha),
             recibido_en=e.recibido_en,
+            campos_cambiados=list(e.datos.get("cambios", [])),
         )
         for e in eventos
     ]

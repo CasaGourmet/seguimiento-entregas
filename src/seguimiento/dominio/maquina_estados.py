@@ -14,7 +14,7 @@ _ABIERTAS = (E.EN_CAMINO, E.LLEGANDO)
 # (estado anterior | None para el alta, estado nuevo) -> quiénes pueden hacerla (§10.2).
 TRANSICIONES: dict[tuple[EstadoParada | None, EstadoParada], frozenset[OrigenEvento]] = {
     (None, E.PROGRAMADA): frozenset({O.IMPORTACION}),
-    (E.PROGRAMADA, E.EN_CAMINO): frozenset({O.PANEL, O.AUTOMATICO}),
+    (E.PROGRAMADA, E.EN_CAMINO): frozenset({O.PANEL, O.AUTOMATICO, O.IMPORTACION}),
     (E.EN_CAMINO, E.LLEGANDO): frozenset({O.AUTOMATICO}),
     (E.LLEGANDO, E.EN_CAMINO): frozenset({O.AUTOMATICO}),
     **{(d, h): frozenset({O.REPARTIDOR, O.PANEL}) for d in _ABIERTAS for h in _CIERRES},

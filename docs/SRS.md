@@ -26,6 +26,7 @@
 | 0.3 | 25/11/2026 | TT-10: corregir estado ya no pide motivo (RF-31, CU-10); el deshacer del repartidor tolera 30 s en el servidor y solo vale sobre su propia acción (CU-15); clave `id_accion` para reintentos sin duplicar (CU-17, §16). |
 | 0.4 | 26/11/2026 | HU-02b: el importador acepta las variantes reales de la hoja de ruta (19 a 26/11). Se ignoran con aviso las solapas que no son una ruta (RN-01); título flexible, con salida y cantidad de entregas opcionales (RN-02); "Dirección" vale como "Dirección para entrega" (RN-03); Orden 0 permitido para un viaje previo y las filas sin comprobante se saltean con advertencia (RN-04 a RN-06). |
 | 0.5 | 26/11/2026 | HU-04: al registrar la salida, la primera parada abierta es la de menor orden guardado (CU-05, RN-12, RF-12). Se documentan los eventos de salida manual y automática, y la nota de no entrega pasa a ser un campo purgable de la parada (RF-13, RN-18). |
+| 0.6 | 27/11/2026 | HU-05: se define cómo se reimporta una ruta (CU-03, RF-08, RF-09). Los cambios de datos de una parada que sigue en la hoja quedan como un evento sin cambio de estado (origen IMPORTACION, con los nombres de los campos y sin datos personales). Una parada nueva en una ruta que ya salió nace EN_CAMINO (§10.2). Si la ruta ya salió y hay cambios, se pide una confirmación adicional; el mismo archivo no pide nada. Las paradas quitadas se corren al final del orden si otra fila usa su número. |
 
 ## 1. Introducción
 
@@ -308,6 +309,10 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 <!-- end list -->
 
+  - **Detalle (v0.6):** el resumen del paso 2 se muestra en la vista previa, antes de confirmar. La confirmación del paso 3 corresponde a una ruta que ya salió (EN_CAMINO o CERRADA) y tiene cambios; importar otra vez el mismo archivo no cambia nada y no la pide. Cada cambio de datos (orden, hora, dirección, teléfono, comentario, cliente, localidad, forma de pago) queda como un evento con el mismo estado antes y después y los nombres de los campos que cambiaron. Si la ruta ya salió, RN-12 se vuelve a aplicar al terminar (quitar o reordenar puede mover la parada LLEGANDO). Una parada QUITADA que vuelve a aparecer es la misma parada, con su historial. Un pedido A_REPROGRAMAR cuyo comprobante aparece en una parada nueva queda con la resolución cerrada (RF-09).
+
+<!-- end list -->
+
   - **FA-1:** una parada ENTREGADA o NO_ENTREGADA que ya no está en el Excel **no** pasa a QUITADA; se mantiene y se muestra una advertencia.
   - **Postcondición:** cada cambio queda como evento con origen IMPORTACION.
 
@@ -429,7 +434,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 | :-: | :-: | :-: | :-: |
 | Desde | Hacia | Quién | Condición |
 | — | PROGRAMADA | Importación | Alta de la parada |
-| PROGRAMADA | EN_CAMINO | Panel / automático | "Salió" (CU-05) |
+| PROGRAMADA | EN_CAMINO | Panel / automático / importación | "Salió" (CU-05); o parada nueva que llega por una reimportación a una ruta que ya salió (CU-03) |
 | EN_CAMINO | LLEGANDO | Automático | RN-12 |
 | LLEGANDO | EN_CAMINO | Automático | RN-12 eligió otra parada |
 | EN_CAMINO, LLEGANDO | ENTREGADA | Repartidor / panel | CU-13, CU-12, CU-10 |

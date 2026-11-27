@@ -122,18 +122,15 @@ def test_es_atomica_si_algo_falla_a_mitad_de_camino(
         assert set(cuentas(s).values()) == {0}
 
 
-def test_una_ruta_con_la_misma_fecha_y_repartidor_es_un_error(
+def test_una_ruta_con_la_misma_fecha_y_repartidor_ya_no_es_un_error(
     engine: Engine, usuario_id: int
 ) -> None:
+    """CU-03: se reimporta (ver test_servicio_reimportacion.py)."""
     lectura = leer("valido_1_solapa_19-11.xlsx")
     with Session(engine) as s:
         importar(s, lectura, usuario_id, None, AHORA)
         s.commit()
-        errores, _ = revisar_contra_la_base(s, lectura)
-    assert [e.texto for e in errores] == [
-        "Solapa 'Hoja 1': ya existe la ruta del 19/11 de Sergio: reimportarla todavía no está "
-        "disponible (CU-03)"
-    ]
+        assert revisar_contra_la_base(s, lectura) == ([], {})
 
 
 def test_comprobante_en_otra_ruta_abierta_avisa_pero_no_bloquea(

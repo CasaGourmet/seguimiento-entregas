@@ -177,16 +177,24 @@ def test_un_archivo_que_no_es_excel_se_informa_sin_romper(cliente: TestClient) -
     ]
 
 
-def test_importar_dos_veces_la_misma_ruta_es_un_error_y_no_duplica(
+def test_importar_dos_veces_la_misma_ruta_la_reimporta_sin_duplicar(
     cliente: TestClient, engine: Engine
 ) -> None:
     csrf = entrar(cliente)
     encabezado = {"X-CSRF-Token": csrf}
     cliente.post(IMPORTAR, files=archivo("valido_1_solapa_19-11.xlsx"), headers=encabezado)
     r = cliente.post(IMPORTAR, files=archivo("valido_1_solapa_19-11.xlsx"), headers=encabezado)
-    assert r.status_code == 422
-    assert "ya existe la ruta del 19/11 de Sergio" in r.json()["errores"][0]["texto"]
-    assert cuentas(engine) == [1, 1, 26, 26, 26]
+    assert r.status_code == 201
+    (ruta,) = r.json()["rutas"]
+    assert ruta["reimportada"] is True
+    assert (ruta["nuevas"], ruta["quitadas"], ruta["con_cambios"], ruta["sin_cambios"]) == (
+        0,
+        0,
+        0,
+        26,
+    )
+    # Una importación más (queda constancia de quién subió qué), pero nada más cambia.
+    assert cuentas(engine) == [2, 1, 26, 26, 26]
 
 
 def test_el_archivo_original_no_se_guarda(

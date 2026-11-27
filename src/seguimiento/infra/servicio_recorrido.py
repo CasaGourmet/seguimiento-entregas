@@ -39,6 +39,27 @@ class ClaveDeAccionUsada(TransicionInvalida):
     """El `id_accion` ya se usó en otra parada: no es un reenvío, es un conflicto (CU-17 FA-1)."""
 
 
+def _ya_aplicada(sesion: Session, parada_id: int, id_accion: UUID | None) -> bool:
+    """CU-17: True si esa acción ya se registró en esta parada (un reenvío).
+
+    La clave es única en toda la base: si ya se usó en otra parada, de esta ruta o de otra,
+    lanza `ClaveDeAccionUsada`.
+    """
+    if id_accion is None:
+        return False
+    usada_en = sesion.scalars(select(Evento.parada_id).where(Evento.id_accion == id_accion)).first()
+    if usada_en is not None and usada_en != parada_id:
+        raise ClaveDeAccionUsada("Esa acción ya se registró en otra parada")
+    return usada_en == parada_id
+
+
+def _parada_autorizada(sesion: Session, parada_id: int, ruta_autorizada: int | None) -> Parada:
+    parada = sesion.get(Parada, parada_id)
+    if parada is None or (ruta_autorizada is not None and parada.ruta_id != ruta_autorizada):
+        raise LookupError(f"No existe la parada {parada_id}")
+    return parada
+
+
 def _a_dominio(evento: Evento, ruta: Ruta) -> EventoDominio:
     return EventoDominio(
         parada_id=evento.parada_id,
@@ -180,19 +201,10 @@ def cambiar_estado(
     una lista vacía y no escribe nada; un cambio real siempre devuelve al menos un evento. Si
     la clave ya se usó en otra parada (de esta ruta o de otra) lanza `ClaveDeAccionUsada`.
     """
-    parada = sesion.get(Parada, parada_id)
-    if parada is None or (ruta_autorizada is not None and parada.ruta_id != ruta_autorizada):
-        raise LookupError(f"No existe la parada {parada_id}")
+    parada = _parada_autorizada(sesion, parada_id, ruta_autorizada)
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
-    if id_accion is not None:
-        # La clave es única en toda la base: se busca en todas las rutas, no solo en esta.
-        usada_en = sesion.scalars(
-            select(Evento.parada_id).where(Evento.id_accion == id_accion)
-        ).first()
-        if usada_en == parada_id:
-            return []
-        if usada_en is not None:
-            raise ClaveDeAccionUsada("Esa acción ya se registró en otra parada")
+    if _ya_aplicada(sesion, parada_id, id_accion):
+        return []
     cobro = None
     if origen is OrigenEvento.REPARTIDOR and hacia is EstadoParada.ENTREGADA:
         # Se lee con la ruta ya bloqueada, por si cambió desde la primera consulta.
@@ -224,4 +236,35 @@ def cambiar_estado(
     if cobro is not None:
         parada.cobro = cobro
     parada.nota_no_entrega = nota_no_entrega
+    return _guardar(sesion, ruta, recorrido, nuevos)
+
+
+def deshacer_accion(
+    sesion: Session,
+    parada_id: int,
+    recibido_en: datetime,
+    *,
+    deshace: UUID,
+    id_accion: UUID,
+    ruta_autorizada: int | None = None,
+    ocurrido_en: datetime | None = None,
+) -> list[Evento]:
+    """CU-15 (HU-11): deshace el toque `deshace` del repartidor; la parada vuelve a EN_CAMINO.
+
+    Las reglas (la última acción de la ruta, una sola vez, 2 minutos, sin pisar a la oficina)
+    las decide `Recorrido.deshacer`. Acá se guarda junto con lo que el toque había cargado en
+    la parada: en efectivo el cobro vuelve a SIN_DATO (RN-13) y se borra la nota de
+    no entrega. Con `id_accion` repetida en esta parada no escribe nada y devuelve [].
+    """
+    parada = _parada_autorizada(sesion, parada_id, ruta_autorizada)
+    ruta, recorrido = _cargar(sesion, parada.ruta_id)
+    if _ya_aplicada(sesion, parada_id, id_accion):
+        return []
+    nuevos = recorrido.deshacer(
+        parada_id, deshace, recibido_en, ocurrido_en=ocurrido_en, id_accion=id_accion
+    )
+    sesion.refresh(parada, ["forma_pago"])
+    if parada.forma_pago is FormaPago.EFECTIVO:
+        parada.cobro = Cobro.SIN_DATO  # el "¿Cobraste?" se vuelve a preguntar al marcar
+    parada.nota_no_entrega = None
     return _guardar(sesion, ruta, recorrido, nuevos)

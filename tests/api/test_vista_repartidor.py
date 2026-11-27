@@ -178,9 +178,19 @@ def test_la_pantalla_cumple_lo_pedido_para_el_celular(cliente: TestClient, token
     assert "min-height:48px" in html.replace(" ", "")
     assert "scrollIntoView" in html
     assert "Abrir en Maps" in html
-    # El botón se llama "No entregado", no "No pude". "Deshacer" (HU-11) viene después.
+    # El botón se llama "No entregado", no "No pude".
     assert "No pude" not in html
-    assert "Deshacer" not in html
+
+
+def test_la_pantalla_ofrece_deshacer_el_ultimo_toque_durante_2_minutos(
+    cliente: TestClient, token: str
+) -> None:
+    """HU-11: la barra "Deshacer" dura 2 minutos y usa el endpoint de deshacer."""
+    html = cliente.get(f"/r/{token}").text
+    assert 'id="deshacer-boton"' in html and ">Deshacer<" in html
+    assert "2 * 60 * 1000" in html  # el plazo que ve el repartidor
+    assert '"/deshacer"' in html and "deshace:" in html  # nombra el toque que deshace
+    assert "cola.splice" in html  # si todavía no salió del celular, se borra de la cola
 
 
 def test_la_pantalla_registra_la_entrega_al_instante_y_pregunta_el_cobro(

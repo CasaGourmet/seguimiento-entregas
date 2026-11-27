@@ -16,7 +16,13 @@ from sqlalchemy.orm import Session
 
 from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
-from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago, OrigenEvento
+from seguimiento.dominio.entidades import (
+    Cobro,
+    EstadoParada,
+    FormaPago,
+    MotivoNoEntrega,
+    OrigenEvento,
+)
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta, Usuario
 from seguimiento.infra.servicio_acceso import crear_usuario
@@ -313,3 +319,124 @@ def test_aviso_cuando_la_numeracion_tiene_huecos(cliente: TestClient, engine: En
     assert rutas["Sergio"]["aviso_ordenes"] == "Falta el orden 1 en la hoja: no es un pedido"
     assert rutas["Bruno"]["ordenes_faltantes"] == []
     assert rutas["Bruno"]["aviso_ordenes"] is None
+
+
+# --- HU-07: cerrar la ruta en tanda (CU-12) ---------------------------------------------
+
+
+def ruta_con_abiertas(engine: Engine, cantidad: int = 5, *, salida: bool = True) -> int:
+    """Una ruta ficticia con paradas en efectivo; ya salió salvo que se pida lo contrario."""
+    with Session(engine) as s:
+        ruta = crear_ruta(
+            s,
+            DIA,
+            "Repartidor Ficticio",
+            [{"pago": FormaPago.EFECTIVO, "cobro": Cobro.SIN_DATO} for _ in range(cantidad)],
+            salida=hora(9, 30),
+        )
+        ruta_id = ruta.id
+        if salida:
+            salir_ruta(s, ruta_id, OrigenEvento.PANEL, AHORA)
+        s.commit()
+    return ruta_id
+
+
+def test_cerrar_la_ruta_con_5_abiertas_las_deja_entregadas_y_la_ruta_cerrada(
+    cliente: TestClient, engine: Engine
+) -> None:
+    ruta_id = ruta_con_abiertas(engine, 5)
+    entrar(cliente)
+    antes = cliente.get("/api/panel/tablero").json()["rutas"][0]
+    assert antes["abiertas"] == 5
+
+    r = cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/cerrar", headers=csrf_tablero(cliente))
+
+    assert r.status_code == 200
+    assert r.json() == {"cerradas": 5}
+    despues = cliente.get("/api/panel/tablero").json()["rutas"][0]
+    assert despues["estado"] == "CERRADA"
+    assert despues["abiertas"] == 0
+    assert despues["resumen"] == "5 entregadas"
+    assert {p["estado"] for p in despues["paradas"]} == {"ENTREGADA"}
+    assert {p["pago"] for p in despues["paradas"]} == {"Efectivo · cobro sin dato"}
+
+
+def test_cerrar_la_ruta_registra_eventos_del_panel_con_el_usuario(
+    cliente: TestClient, engine: Engine
+) -> None:
+    ruta_id = ruta_con_abiertas(engine, 3)
+    entrar(cliente)
+    cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/cerrar", headers=csrf_tablero(cliente))
+    with Session(engine) as s:
+        usuario = s.scalars(select(Usuario).where(Usuario.username == "maria")).one()
+        entregas = s.scalars(
+            select(Evento).where(Evento.estado_nuevo == EstadoParada.ENTREGADA)
+        ).all()
+        assert len(entregas) == 3
+        assert {(e.origen, e.usuario_id) for e in entregas} == {(OrigenEvento.PANEL, usuario.id)}
+        assert {p.cobro for p in s.scalars(select(Parada)).all()} == {Cobro.SIN_DATO}
+
+
+def test_cerrar_la_ruta_solo_toca_las_abiertas(cliente: TestClient, engine: Engine) -> None:
+    ruta_id = ruta_con_abiertas(engine, 3)
+    with Session(engine) as s:
+        primera = s.scalars(select(Parada).where(Parada.orden == 1)).one().id
+        cambiar_estado(
+            s,
+            primera,
+            EstadoParada.NO_ENTREGADA,
+            OrigenEvento.PANEL,
+            AHORA,
+            motivo=MotivoNoEntrega.NO_HABIA_NADIE,
+        )
+        s.commit()
+    entrar(cliente)
+    r = cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/cerrar", headers=csrf_tablero(cliente))
+    assert r.json() == {"cerradas": 2}
+    paradas = cliente.get("/api/panel/tablero").json()["rutas"][0]["paradas"]
+    assert [p["estado"] for p in paradas] == ["NO_ENTREGADA", "ENTREGADA", "ENTREGADA"]
+
+
+def test_cerrar_dos_veces_la_segunda_da_409_y_no_cambia_nada(
+    cliente: TestClient, engine: Engine
+) -> None:
+    ruta_id = ruta_con_abiertas(engine, 2)
+    entrar(cliente)
+    headers = csrf_tablero(cliente)
+    url = f"/api/panel/tablero/rutas/{ruta_id}/cerrar"
+    assert cliente.post(url, headers=headers).status_code == 200
+    with Session(engine) as s:
+        antes = len(s.scalars(select(Evento)).all())
+    assert cliente.post(url, headers=headers).status_code == 409
+    with Session(engine) as s:
+        assert len(s.scalars(select(Evento)).all()) == antes
+
+
+def test_cerrar_una_ruta_que_no_salio_da_409(cliente: TestClient, engine: Engine) -> None:
+    ruta_id = ruta_con_abiertas(engine, 2, salida=False)
+    entrar(cliente)
+    r = cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/cerrar", headers=csrf_tablero(cliente))
+    assert r.status_code == 409
+    assert cliente.get("/api/panel/tablero").json()["rutas"][0]["estado"] == "PROGRAMADA"
+
+
+def test_cerrar_la_ruta_exige_sesion_y_proteccion_csrf(cliente: TestClient, engine: Engine) -> None:
+    ruta_id = ruta_con_abiertas(engine, 2)
+    url = f"/api/panel/tablero/rutas/{ruta_id}/cerrar"
+    assert cliente.post(url).status_code == 401
+    entrar(cliente)
+    assert cliente.post(url).status_code == 403
+    assert cliente.get("/api/panel/tablero").json()["rutas"][0]["estado"] == "EN_CAMINO"
+
+
+def test_cerrar_una_ruta_inexistente_da_404(cliente: TestClient) -> None:
+    entrar(cliente)
+    r = cliente.post("/api/panel/tablero/rutas/999/cerrar", headers=csrf_tablero(cliente))
+    assert r.status_code == 404
+
+
+def test_la_pantalla_ofrece_marcar_el_resto_como_entregado(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "Marcar el resto como entregado" in pagina
+    assert "/cerrar" in pagina

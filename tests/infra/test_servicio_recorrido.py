@@ -10,15 +10,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from seguimiento.dominio.entidades import (
+    Cobro,
     EstadoParada,
     EstadoRuta,
+    FormaPago,
     MotivoNoEntrega,
     OrigenEvento,
 )
 from seguimiento.dominio.eventos import DeshacerNoPermitido
 from seguimiento.dominio.maquina_estados import TransicionInvalida
+from seguimiento.dominio.recorrido import NadaParaCerrar
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
-from seguimiento.infra.servicio_recorrido import alta_parada, cambiar_estado, salir_ruta
+from seguimiento.infra.servicio_recorrido import (
+    alta_parada,
+    cambiar_estado,
+    cerrar_ruta_en_tanda,
+    salir_ruta,
+)
 
 pytestmark = pytest.mark.integracion
 
@@ -320,3 +328,82 @@ def test_el_deshacer_fuera_de_ventana_no_escribe_nada(sesion: Session) -> None:
     sesion.rollback()
     assert _contar_eventos(sesion) == antes
     _verificar_invariantes(sesion, ruta_id)
+
+
+# --- HU-07 / CU-12: cerrar la ruta en tanda -----------------------------------------------
+
+
+def test_cerrar_ruta_entrega_las_abiertas_y_cierra_la_ruta(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 5)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+
+    eventos = cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(20), usuario_id=None)
+    sesion.commit()
+
+    assert len(eventos) == 5
+    assert {e.origen for e in eventos} == {O.PANEL}
+    assert _estados(sesion, ids) == [E.ENTREGADA] * 5
+    assert sesion.get(Ruta, ruta_id).estado is EstadoRuta.CERRADA
+    _verificar_invariantes(sesion, ruta_id)
+
+
+def test_cerrar_ruta_deja_el_cobro_en_efectivo_sin_dato(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 2)
+    efectivo = sesion.get(Parada, ids[0])
+    efectivo.forma_pago = FormaPago.EFECTIVO
+    efectivo.cobro = Cobro.SIN_DATO
+    transferencia = sesion.get(Parada, ids[1])
+    transferencia.forma_pago = FormaPago.TRANSFERENCIA
+    transferencia.cobro = Cobro.NO_APLICA
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    sesion.commit()
+
+    cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(20))
+    sesion.commit()
+
+    sesion.expire_all()
+    assert sesion.get(Parada, ids[0]).cobro is Cobro.SIN_DATO
+    assert sesion.get(Parada, ids[1]).cobro is Cobro.NO_APLICA
+
+
+def test_cerrar_ruta_respeta_lo_que_ya_cerro_el_repartidor(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 3)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    cambiar_estado(
+        sesion, ids[0], E.NO_ENTREGADA, O.REPARTIDOR, _momento(11), motivo=MotivoNoEntrega.OTRO
+    )
+    sesion.commit()
+
+    eventos = cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(20))
+    sesion.commit()
+
+    assert len(eventos) == 2
+    assert _estados(sesion, ids) == [E.NO_ENTREGADA, E.ENTREGADA, E.ENTREGADA]
+
+
+def test_cerrar_ruta_sin_abiertas_no_escribe_nada(sesion: Session) -> None:
+    ruta_id, ids = _armar_ruta(sesion, 2)
+    antes = _contar_eventos(sesion)
+    with pytest.raises(NadaParaCerrar):  # todavía no salió
+        cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(20))
+    sesion.rollback()
+    assert _contar_eventos(sesion) == antes
+    assert _estados(sesion, ids) == [E.PROGRAMADA] * 2
+
+
+def test_cerrar_ruta_dos_veces_no_duplica_eventos(sesion: Session) -> None:
+    ruta_id, _ = _armar_ruta(sesion, 2)
+    salir_ruta(sesion, ruta_id, O.PANEL, _momento(10))
+    cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(20))
+    sesion.commit()
+    antes = _contar_eventos(sesion)
+    with pytest.raises(NadaParaCerrar):
+        cerrar_ruta_en_tanda(sesion, ruta_id, O.PANEL, _momento(21))
+    sesion.rollback()
+    assert _contar_eventos(sesion) == antes
+
+
+def test_cerrar_ruta_inexistente_se_informa(sesion: Session) -> None:
+    with pytest.raises(LookupError):
+        cerrar_ruta_en_tanda(sesion, 999, O.PANEL, _momento(1))

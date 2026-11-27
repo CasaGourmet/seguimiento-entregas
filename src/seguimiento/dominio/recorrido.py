@@ -25,6 +25,10 @@ class RutaYaSalio(ValueError):
     """La salida ya quedó registrada."""
 
 
+class NadaParaCerrar(ValueError):
+    """No queda ninguna parada abierta (EN_CAMINO o LLEGANDO) para marcar como entregada."""
+
+
 class Recorrido:
     def __init__(self, fecha_ruta: date) -> None:
         self.fecha_ruta = fecha_ruta
@@ -72,6 +76,11 @@ class Recorrido:
             return EstadoRuta.EN_CAMINO
         return EstadoRuta.CERRADA
 
+    @property
+    def cantidad_abiertas(self) -> int:
+        """Paradas EN_CAMINO o LLEGANDO: las que "quedan" al final del día (CU-12)."""
+        return sum(1 for pid in self.paradas if self.estado(pid) in _ABIERTAS)
+
     # --- operaciones -----------------------------------------------------
 
     def alta(self, parada_id: int, orden: int, recibido_en: datetime) -> Evento:
@@ -117,6 +126,35 @@ class Recorrido:
         self.eventos.extend(nuevos)
         self._salio = True
         return nuevos + self._aplicar_rn12(recibido_en)
+
+    def cerrar_resto(
+        self, origen: OrigenEvento, recibido_en: datetime, *, usuario_id: int | None = None
+    ) -> list[Evento]:
+        """CU-12: todas las paradas abiertas pasan a ENTREGADA, en el orden de la hoja.
+
+        Al no quedar ninguna abierta, RN-12 no deja nada en LLEGANDO y la ruta pasa a CERRADA.
+        Se validan todas antes de guardar nada: si una falla, no cambia ninguna.
+        """
+        abiertas = sorted(
+            (pid for pid in self.paradas if self.estado(pid) in _ABIERTAS),
+            key=self.paradas.__getitem__,
+        )
+        if not abiertas:
+            raise NadaParaCerrar("No queda ninguna parada abierta en la ruta")
+        nuevos = [
+            crear_evento(
+                self.historial(pid),
+                parada_id=pid,
+                hacia=EstadoParada.ENTREGADA,
+                origen=origen,
+                recibido_en=recibido_en,
+                fecha_ruta=self.fecha_ruta,
+                usuario_id=usuario_id,
+            )
+            for pid in abiertas
+        ]
+        self.eventos.extend(nuevos)
+        return nuevos
 
     def cambiar(
         self,

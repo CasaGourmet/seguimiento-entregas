@@ -1,0 +1,103 @@
+"""Link de seguimiento del cliente: crear y leer lo que ve el cliente (HU-14; RN-14, RN-15, CU-18).
+
+Igual que `servicio_links`, NO hace commit: lo confirma quien lo llama.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from seguimiento.dominio.entidades import TipoLink
+from seguimiento.dominio.eventos import hora_efectiva
+from seguimiento.dominio.links import generar_token
+from seguimiento.dominio.seguimiento import (
+    VistaCliente,
+    seguimiento_vigente,
+    vencimiento_seguimiento,
+    vista_cliente,
+)
+from seguimiento.infra.modelos import Evento, LinkAcceso, Parada, Pedido, Ruta
+
+
+@dataclass(frozen=True)
+class LinkDeSeguimiento:
+    link: LinkAcceso
+    creado: bool  # False si ya había uno vigente y se devolvió ese
+
+
+def _ultimo_cambio(sesion: Session, parada: Parada, ruta: Ruta) -> datetime | None:
+    """Hora del último evento de la parada (RN-20), o None si no tiene eventos."""
+    evento = sesion.scalars(
+        select(Evento).where(Evento.parada_id == parada.id).order_by(Evento.id.desc()).limit(1)
+    ).one_or_none()
+    if evento is None:
+        return None
+    return hora_efectiva(evento.ocurrido_en, evento.recibido_en, ruta.fecha)
+
+
+def _vigente(sesion: Session, link: LinkAcceso, ahora: datetime) -> bool:
+    parada = sesion.get(Parada, link.parada_id) if link.parada_id is not None else None
+    if parada is None:
+        return False
+    ruta = sesion.get(Ruta, parada.ruta_id)
+    assert ruta is not None
+    vence = vencimiento_seguimiento(parada.estado, _ultimo_cambio(sesion, parada, ruta), ruta.fecha)
+    return seguimiento_vigente(link.revocado_en, vence, ahora)
+
+
+def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:
+    """El link vigente de la parada; si no tiene, crea uno (RN-15). Un link por parada.
+
+    Lo usa el panel (y después el aviso de HU-13): mandar el aviso dos veces no cambia el link
+    que el cliente ya tiene.
+    """
+    if sesion.get(Parada, parada_id) is None:
+        raise LookupError(f"No existe la parada {parada_id}")
+    existentes = sesion.scalars(
+        select(LinkAcceso)
+        .where(LinkAcceso.tipo == TipoLink.SEGUIMIENTO, LinkAcceso.parada_id == parada_id)
+        .order_by(LinkAcceso.id.desc())
+    )
+    for link in existentes:
+        if _vigente(sesion, link, ahora):
+            return LinkDeSeguimiento(link=link, creado=False)
+    link = LinkAcceso(tipo=TipoLink.SEGUIMIENTO, token=generar_token(), parada_id=parada_id)
+    sesion.add(link)
+    sesion.flush()
+    return LinkDeSeguimiento(link=link, creado=True)
+
+
+def seguimiento_por_token(sesion: Session, token: str, ahora: datetime) -> VistaCliente | None:
+    """Lo que ve el cliente, o None si el link no existe, venció o se revocó.
+
+    Los tres casos son indistinguibles para quien llama (RNF-18). Un token de repartidor no
+    sirve acá: solo se buscan links de tipo SEGUIMIENTO.
+    """
+    link = sesion.scalars(
+        select(LinkAcceso).where(LinkAcceso.token == token, LinkAcceso.tipo == TipoLink.SEGUIMIENTO)
+    ).one_or_none()
+    if link is None or link.parada_id is None:
+        return None
+    fila = sesion.execute(
+        select(Parada, Ruta, Pedido.comprobante)
+        .join(Ruta, Ruta.id == Parada.ruta_id)
+        .join(Pedido, Pedido.id == Parada.pedido_id)
+        .where(Parada.id == link.parada_id)
+    ).one_or_none()
+    if fila is None:
+        return None
+    parada, ruta, comprobante = fila
+    ultimo = _ultimo_cambio(sesion, parada, ruta)
+    vence = vencimiento_seguimiento(parada.estado, ultimo, ruta.fecha)
+    if not seguimiento_vigente(link.revocado_en, vence, ahora):
+        return None
+    return vista_cliente(
+        comprobante=comprobante,
+        localidad=parada.localidad,
+        fecha_ruta=ruta.fecha,
+        estado=parada.estado,
+        hora_aprox=parada.hora_aprox,
+        ultimo_cambio=ultimo,
+    )

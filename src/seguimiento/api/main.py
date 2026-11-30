@@ -11,6 +11,9 @@ from seguimiento.api.links import panel as links_panel
 from seguimiento.api.links import repartidor as links_repartidor
 from seguimiento.api.logs import proteger_logs
 from seguimiento.api.paradas import router as paradas
+from seguimiento.api.seguimiento import datos as seguimiento_datos
+from seguimiento.api.seguimiento import pagina as seguimiento_pagina
+from seguimiento.api.seguimiento import panel as seguimiento_panel
 from seguimiento.api.tablero import pagina as tablero_pagina
 from seguimiento.api.tablero import router as tablero
 from seguimiento.api.vista_repartidor import datos as repartidor_datos
@@ -22,6 +25,7 @@ app.include_router(acceso)
 # Toda la API del panel exige sesión (RF-01). La del repartidor entra por su link, sin sesión.
 app.include_router(paradas, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(links_panel, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(seguimiento_panel, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion_pagina)  # la pantalla redirige al login si no hay sesión
 app.include_router(tablero, dependencies=[Depends(exigir_sesion_api)])
@@ -30,6 +34,8 @@ app.include_router(links_repartidor)
 app.include_router(repartidor_datos)  # HU-08: la ruta del repartidor, por su link
 app.include_router(repartidor_acciones)  # HU-09: entregas que registra el repartidor
 app.include_router(repartidor_pantalla)  # /r/{token}: la pantalla del celular
+app.include_router(seguimiento_datos)  # HU-14: lo que ve el cliente, por su link
+app.include_router(seguimiento_pagina)  # /s/{token} y /robots.txt
 proteger_logs()
 
 

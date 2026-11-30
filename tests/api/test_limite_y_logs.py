@@ -71,6 +71,8 @@ def test_si_falta_la_cabecera_se_usa_la_ip_de_la_conexion() -> None:
         "/r/AbCdEfGhIjKlMnOpQrStUv",
         "/api/repartidor/AbCdEfGhIjKlMnOpQrStUv/ruta",
         "/api/repartidor/AbCdEfGhIjKlMnOpQrStUv",
+        "/s/AbCdEfGhIjKlMnOpQrStUv",  # HU-14: página del cliente
+        "/api/seguimiento/AbCdEfGhIjKlMnOpQrStUv",
     ],
 )
 def test_el_filtro_tapa_el_token_en_el_log_de_acceso(ruta: str) -> None:

@@ -158,7 +158,7 @@ def post_cerrar(
 
 
 _PAGINA = """<h1>Tablero del día</h1>
-<p><a href="/">Volver al panel</a></p>
+<p><a href="/">Volver al panel</a> · <a href="/buscar">Buscar un pedido</a></p>
 <div class="barra">
 <label for="fecha">Fecha</label>
 <input id="fecha" type="date" aria-label="Fecha del tablero">

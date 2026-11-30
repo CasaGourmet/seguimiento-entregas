@@ -70,8 +70,7 @@ def estado_aviso(*, tiene_telefono: bool, aviso_activo: bool, enviado: bool = Fa
     """Estado del aviso de una parada (RN-08).
 
     Sin teléfono válido el aviso no existe. Con teléfono, "enviado" gana sobre lo demás;
-    después se distingue el desactivado a mano del pendiente. El envío lo registra HU-13:
-    hasta entonces nadie pasa `enviado=True`.
+    después se distingue el desactivado a mano del pendiente. El envío lo registra HU-13.
     """
     if not tiene_telefono:
         return EstadoAviso.SIN_TELEFONO

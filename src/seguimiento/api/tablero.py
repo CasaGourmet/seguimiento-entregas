@@ -1,8 +1,8 @@
-"""Tablero del día, salida de ruta y cierre en tanda (HU-03, HU-04, HU-07).
+"""Tablero del día, salida, cierre en tanda y avisos de "salió" (HU-03, HU-04, HU-07, HU-13).
 
 La API vive en `/api/panel/tablero` detrás de la sesión (RF-01) y la pantalla en `/tablero`.
 La pantalla vuelve a pedir los datos cada 30 segundos (RF-11). Marcar la salida y cerrar la
-ruta exigen CSRF.
+ruta exigen CSRF. Los avisos usan la API de `avisos.py`; acá solo se dibujan.
 """
 
 from datetime import date, time
@@ -20,11 +20,14 @@ from seguimiento.api.acceso import (
     _sesion_de,
     exigir_sesion_api,
 )
-from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
+from seguimiento.dominio.aviso import ESTADOS_AVISABLES
+from seguimiento.dominio.entidades import EstadoParada, EstadoRuta, OrigenEvento
+from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.recorrido import NadaParaCerrar, RutaYaSalio
 from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
     TEXTO_ESTADO,
+    EstadoAviso,
     ordenes_faltantes,
     resumen_estados,
     texto_ordenes_faltantes,
@@ -46,7 +49,17 @@ def _hora(valor: time | None) -> str | None:
     return None if valor is None else f"{valor:%H:%M}"
 
 
-def _parada(p: ParadaDelDia) -> dict[str, Any]:
+def _aviso_pendiente(ruta: RutaDelDia, p: ParadaDelDia) -> bool:
+    """Va en "Avisos pendientes" (RF-23). Misma regla que `dominio.aviso.es_pendiente`."""
+    return (
+        ruta.estado is EstadoRuta.EN_CAMINO
+        and p.estado in ESTADOS_AVISABLES
+        and p.aviso is EstadoAviso.PENDIENTE
+    )
+
+
+def _parada(r: RutaDelDia, p: ParadaDelDia) -> dict[str, Any]:
+    enviado = None if p.aviso_enviado_en is None else f"{a_art(p.aviso_enviado_en):%H:%M}"
     return {
         "id": p.id,
         "orden": p.orden,
@@ -57,7 +70,10 @@ def _parada(p: ParadaDelDia) -> dict[str, Any]:
         "estado_texto": TEXTO_ESTADO[p.estado],
         "pago": texto_pago(p.forma_pago, p.cobro),
         "aviso": p.aviso.value,
-        "aviso_texto": TEXTO_AVISO[p.aviso],
+        "aviso_texto": TEXTO_AVISO[p.aviso] + (f" {enviado}" if enviado else ""),
+        "aviso_enviado": enviado,
+        "aviso_pendiente": _aviso_pendiente(r, p),
+        "franja": calcular_franja(p.hora).texto,
         "reprogramado": p.reprogramado,
     }
 
@@ -79,7 +95,8 @@ def _ruta(r: RutaDelDia) -> dict[str, Any]:
         "resumen": resumen_estados(conteo),
         "ordenes_faltantes": faltantes,
         "aviso_ordenes": texto_ordenes_faltantes(faltantes),
-        "paradas": [_parada(p) for p in r.paradas],
+        "avisos_pendientes": sum(1 for p in r.paradas if _aviso_pendiente(r, p)),
+        "paradas": [_parada(r, p) for p in r.paradas],
     }
 
 
@@ -152,6 +169,8 @@ _PAGINA = """<h1>Tablero del día</h1>
 <div id="aviso-salida" class="error" role="alert" hidden></div>
 <div id="aviso-cierre" class="error" role="alert" hidden></div>
 <div id="resultado-cierre" class="ok" role="status" hidden></div>
+<div id="aviso-whatsapp" class="error" role="alert" hidden></div>
+<div id="resultado-whatsapp" class="ok" role="status" hidden></div>
 <div id="rutas"></div>
 <style>
 body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
@@ -171,6 +190,17 @@ th{background:#fafafa}
 .a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#888}.a-ENVIADO{color:#1b6e2f}
 .ok{color:#1b6e2f;margin:.4rem 0}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
+.avisos{margin:.3rem .6rem .6rem;padding:.4rem .6rem;border:1px solid #b7d7c0;border-radius:4px;
+  background:#f3faf5}
+.avisos h3{margin:0 0 .3rem;font-size:.95rem}
+.avisos ol{margin:0;padding-left:0;list-style:none}
+.avisos li{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.2rem 0;
+  border-top:1px solid #dcebe0}
+.avisos li:first-child{border-top:0}
+.avisos button,td button{margin:0;padding:.15rem .55rem;font-size:.82rem}
+.avisos .enviar{background:#1b6e2f;color:#fff;border:1px solid #1b6e2f;border-radius:3px}
+.avisos .franja{color:#555}
+td .a-txt{margin-right:.4rem}
 </style>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -178,6 +208,131 @@ const hoy = document.body.dataset.hoy;
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const salidasPendientes = new Set();
 const cierresPendientes = new Set();
+const avisosEnCurso = new Set();
+function mostrarAviso(id, texto) {
+  ['aviso-whatsapp', 'resultado-whatsapp'].forEach((x) => { $(x).hidden = true; });
+  if (!texto) return;
+  $(id).textContent = texto;
+  $(id).hidden = false;
+}
+async function detalle(respuesta, porDefecto) {
+  try { const d = await respuesta.json(); return d.detail || porDefecto; }
+  catch (e) { return porDefecto; }
+}
+async function enviarAviso(p) {
+  // La pestaña se abre ya, dentro del clic: si se abre después de esperar al servidor, el
+  // navegador la bloquea. Cuando llega el link de WhatsApp, se la manda ahí.
+  const ventana = window.open('', '_blank');
+  avisosEnCurso.add(p.id);
+  mostrarAviso();
+  dibujar(ultimosDatos);
+  try {
+    const r = await fetch(`/api/panel/avisos/paradas/${p.id}/enviar`, {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf },
+    });
+    if (r.status === 401) { if (ventana) ventana.close(); location.href = '/login'; return; }
+    if (!r.ok) {
+      if (ventana) ventana.close();
+      const porDefecto = 'No se pudo preparar el aviso. Probá de nuevo.';
+      mostrarAviso('aviso-whatsapp', r.status === 409 ? await detalle(r, porDefecto) : porDefecto);
+      return;
+    }
+    const d = await r.json();
+    if (ventana) {
+      ventana.opener = null;
+      ventana.location.href = d.url_whatsapp;
+      mostrarAviso('resultado-whatsapp',
+        `Se abrió WhatsApp para ${p.cliente || 'el cliente'}: apretá Enviar en WhatsApp.`);
+    } else {
+      // El navegador bloqueó la pestaña: se ofrece el link para abrirlo a mano.
+      mostrarAviso('resultado-whatsapp', 'El navegador no dejó abrir WhatsApp. ');
+      const a = el('a', 'Abrir WhatsApp');
+      a.href = d.url_whatsapp; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      $('resultado-whatsapp').appendChild(a);
+    }
+  } catch (e) {
+    if (ventana) ventana.close();
+    mostrarAviso('aviso-whatsapp',
+      'No se pudo preparar el aviso. Revisá el estado antes de reintentar.');
+  } finally {
+    avisosEnCurso.delete(p.id);
+    await cargar();
+  }
+}
+async function cambiarAviso(p, accion) {
+  const pedidos = {
+    desmarcar: ['POST', `/api/panel/avisos/paradas/${p.id}/desmarcar`, null],
+    desactivar: ['PUT', `/api/panel/avisos/paradas/${p.id}/activo`, { activo: false }],
+    activar: ['PUT', `/api/panel/avisos/paradas/${p.id}/activo`, { activo: true }],
+  };
+  if (accion === 'desmarcar' && !window.confirm(
+    `¿Volver a poner como pendiente el aviso de ${p.cliente || 'esta parada'}? ` +
+    'Usalo si el mensaje no llegó a salir.')) return;
+  const [metodo, url, cuerpo] = pedidos[accion];
+  avisosEnCurso.add(p.id);
+  mostrarAviso();
+  dibujar(ultimosDatos);
+  try {
+    const headers = { 'X-CSRF-Token': csrf };
+    if (cuerpo) headers['Content-Type'] = 'application/json';
+    const body = cuerpo ? JSON.stringify(cuerpo) : undefined;
+    const r = await fetch(url, { method: metodo, headers, body });
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) {
+      mostrarAviso('aviso-whatsapp', await detalle(r, 'No se pudo cambiar el aviso.'));
+    }
+  } catch (e) {
+    mostrarAviso('aviso-whatsapp',
+      'No se pudo cambiar el aviso. Revisá el estado antes de reintentar.');
+  } finally {
+    avisosEnCurso.delete(p.id);
+    await cargar();
+  }
+}
+function boton(texto, clase, alTocar, ocupado) {
+  const b = el('button', texto, clase);
+  b.type = 'button';
+  b.disabled = ocupado;
+  b.addEventListener('click', alTocar);
+  return b;
+}
+function dibujarAvisos(r) {
+  const caja = el('div', null, 'avisos');
+  caja.setAttribute('aria-label', `Avisos pendientes de ${r.repartidor}`);
+  const pendientes = r.paradas.filter((p) => p.aviso_pendiente);
+  caja.appendChild(el('h3', `Avisos pendientes (${pendientes.length})`));
+  if (!pendientes.length) {
+    caja.appendChild(el('p', 'No quedan avisos por mandar en esta ruta.', 'vacio'));
+    return caja;
+  }
+  const lista = el('ol');
+  pendientes.forEach((p) => {
+    const li = el('li');
+    li.appendChild(el('strong', `${p.orden}.`));
+    li.appendChild(el('span', `${p.cliente || '—'} · ${p.localidad || '—'}`));
+    li.appendChild(el('span', p.franja, 'franja'));
+    const ocupado = avisosEnCurso.has(p.id);
+    li.appendChild(boton('Enviar', 'enviar', () => enviarAviso(p), ocupado));
+    li.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado));
+    lista.appendChild(li);
+  });
+  caja.appendChild(lista);
+  return caja;
+}
+function celdaAviso(p) {
+  const td = el('td', null, 'a-' + p.aviso);
+  td.appendChild(el('span', p.aviso_texto, 'a-txt'));
+  const abierta = ['PROGRAMADA', 'EN_CAMINO', 'LLEGANDO'].includes(p.estado);
+  const ocupado = avisosEnCurso.has(p.id);
+  if (p.aviso === 'ENVIADO') {
+    td.appendChild(boton('Desmarcar', '', () => cambiarAviso(p, 'desmarcar'), ocupado));
+  } else if (p.aviso === 'DESACTIVADO' && abierta) {
+    td.appendChild(boton('Activar', '', () => cambiarAviso(p, 'activar'), ocupado));
+  } else if (p.aviso === 'PENDIENTE' && abierta) {
+    td.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado));
+  }
+  return td;
+}
 function el(tag, texto, clase) {
   const e = document.createElement(tag);
   if (texto !== undefined && texto !== null) e.textContent = texto;
@@ -276,23 +431,29 @@ function dibujarRuta(r) {
     boton.addEventListener('click', () => cerrarRuta(r, boton));
     s.appendChild(boton);
   }
+  if (r.estado === 'EN_CAMINO') s.appendChild(dibujarAvisos(r));
   const t = el('table');
   const cab = el('tr');
   ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago / cobro', 'Aviso']
     .forEach((h) => cab.appendChild(el('th', h)));
   t.appendChild(cab);
   r.paradas.forEach((p) => {
-    t.appendChild(fila([
+    const f = fila([
       [p.orden], [p.hora || '—'], [p.cliente || '—'],
       [p.localidad || '—'],
       [p.estado_texto + (p.reprogramado ? ' (reprogramada)' : ''), 'e-' + p.estado],
-      [p.pago], [p.aviso_texto, 'a-' + p.aviso],
-    ]));
+      [p.pago],
+    ]);
+    f.appendChild(celdaAviso(p));
+    t.appendChild(f);
   });
   s.appendChild(t);
   return s;
 }
+let ultimosDatos = null;
 function dibujar(d) {
+  if (!d) return;
+  ultimosDatos = d;
   const caja = $('rutas');
   caja.replaceChildren();
   if (!d.rutas.length) {

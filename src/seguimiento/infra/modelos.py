@@ -218,6 +218,13 @@ class Parada(Base):
     )
     reprogramado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     aviso_activo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Aviso de "salió" (HU-13, CU-07): cuándo y quién tocó "Enviar". NULL = no enviado.
+    # El sistema no sabe si el mensaje salió de verdad: "Desmarcar enviado" lo vuelve a NULL.
+    aviso_enviado_en: Mapped[datetime | None] = mapped_column(FechaHoraUTC, nullable=True)
+    aviso_enviado_por: Mapped[int | None] = mapped_column(
+        ForeignKey("usuario.id", ondelete="SET NULL", name="fk_parada_aviso_usuario"),
+        nullable=True,
+    )
     # Copia del `estado_nuevo` del último evento, para consultar rápido. La verdad es el historial.
     estado: Mapped[EstadoParada] = mapped_column(
         _enum(EstadoParada, "estado_parada"),

@@ -5,7 +5,7 @@ Solo lectura y dos consultas por pedido, sin importar cuántas rutas haya (RNF-0
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, time
+from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,6 +27,7 @@ class ParadaDelDia:
     cobro: Cobro
     aviso: EstadoAviso
     reprogramado: bool
+    aviso_enviado_en: datetime | None = None
 
 
 @dataclass
@@ -86,8 +87,13 @@ def tablero_del_dia(sesion: Session, fecha: date) -> list[RutaDelDia]:
                 estado=p.estado,
                 forma_pago=p.forma_pago,
                 cobro=p.cobro,
-                aviso=estado_aviso(tiene_telefono=bool(telefono), aviso_activo=p.aviso_activo),
+                aviso=estado_aviso(
+                    tiene_telefono=bool(telefono),
+                    aviso_activo=p.aviso_activo,
+                    enviado=p.aviso_enviado_en is not None,
+                ),
                 reprogramado=p.reprogramado,
+                aviso_enviado_en=p.aviso_enviado_en,
             )
         )
     return list(por_id.values())

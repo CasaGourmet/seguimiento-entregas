@@ -250,10 +250,15 @@ def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> N
         "pago": "Transferencia",
         "aviso": "PENDIENTE",
         "aviso_texto": "Pendiente",
+        "aviso_enviado": None,
+        "aviso_pendiente": False,  # ya se entregó: no tiene sentido avisar (HU-13)
+        "franja": "entre las 09:30 y las 11:30",
         "reprogramado": False,
     }
     avisos = [p["aviso"] for p in paradas]
     assert avisos == ["PENDIENTE", "DESACTIVADO", "SIN_TELEFONO", "PENDIENTE"]
+    assert [p["aviso_pendiente"] for p in paradas] == [False, False, False, True]
+    assert sergio_json["avisos_pendientes"] == 1
     assert paradas[1]["estado"] == "LLEGANDO"
     assert paradas[2]["pago"] == "Efectivo · cobro sin dato"
     assert paradas[3]["pago"] == "Abonado"

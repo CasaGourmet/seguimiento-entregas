@@ -70,7 +70,29 @@ def exigir_sesion_api(
     return usuario
 
 
-def _pagina(titulo: str, cuerpo: str, extra_head: str = "") -> HTMLResponse:
+_NAVEGACION_ALERTAS = """<nav aria-label="Alertas del panel">
+<a href="/alertas">Alertas <span id="contador-alertas" aria-live="polite">—</span></a>
+</nav>
+<script>
+(() => {
+  const contador = document.getElementById('contador-alertas');
+  async function actualizar() {
+    try {
+      const r = await fetch('/api/panel/alertas/contador', { cache: 'no-store' });
+      contador.textContent = r.ok ? String((await r.json()).total) : '—';
+    } catch {
+      contador.textContent = '—';
+    }
+  }
+  actualizar();
+  setInterval(actualizar, 25000);
+  window.addEventListener('alertas-actualizadas', actualizar);
+})();
+</script>"""
+
+
+def _pagina(titulo: str, cuerpo: str, extra_head: str = "", *, panel: bool = False) -> HTMLResponse:
+    navegacion = _NAVEGACION_ALERTAS if panel else ""
     html = f"""<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -78,7 +100,7 @@ def _pagina(titulo: str, cuerpo: str, extra_head: str = "") -> HTMLResponse:
 <style>body{{font:16px system-ui,sans-serif;max-width:24rem;margin:3rem auto;padding:0 1rem}}
 label{{display:block;margin:.8rem 0 .2rem}}input{{width:100%;padding:.5rem;font-size:1rem}}
 button{{margin-top:1rem;padding:.6rem 1rem;font-size:1rem}}.error{{color:#b00020}}</style>
-</head><body>{cuerpo}</body></html>"""
+  </head><body>{navegacion}{cuerpo}</body></html>"""
     respuesta = HTMLResponse(html)
     respuesta.headers["Cache-Control"] = "no-store"
     return respuesta
@@ -166,6 +188,7 @@ def portada(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Respo
 <button type="submit">Cerrar sesión</button>
 </form>""",
         extra_head=f'<meta name="csrf-token" content="{escape(fila.csrf)}">',
+        panel=True,
     )
 
 

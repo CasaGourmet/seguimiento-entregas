@@ -387,6 +387,7 @@ def pantalla(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Resp
         "Importar hoja de ruta - Casa Gourmet",
         _PAGINA,
         extra_head=f'<meta name="csrf-token" content="{escape(encontrada[1].csrf)}">',
+        panel=True,
     )
     respuesta.headers["Cache-Control"] = "no-store"
     return respuesta

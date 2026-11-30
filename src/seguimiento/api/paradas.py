@@ -13,7 +13,7 @@ from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import AwareDatetime, BaseModel, model_validator
+from pydantic import AwareDatetime, BaseModel, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,7 @@ from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import Evento, Parada, Ruta, Usuario
+from seguimiento.infra.servicio_alertas import detalle_alerta
 from seguimiento.infra.servicio_recorrido import cambiar_estado
 
 router = APIRouter(prefix="/api/panel/paradas", tags=["paradas"])
@@ -52,11 +53,20 @@ class CambioDeParada(BaseModel):
 class CambioDeEstado(CambioDeParada):
     origen: OrigenEvento
     usuario_id: int | None = None
+    estado_esperado: EstadoParada | None = None
+    nota: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def _revisar_origen(self) -> Self:
         if self.origen not in (OrigenEvento.PANEL, OrigenEvento.REPARTIDOR):
             raise ValueError("El origen debe ser PANEL o REPARTIDOR")
+        if self.motivo is MotivoNoEntrega.OTRO and self.nota is None:
+            raise ValueError("El motivo Otro exige una nota")
+        if self.nota is not None and self.estado is not EstadoParada.NO_ENTREGADA:
+            raise ValueError("La nota solo corresponde a una no entrega")
         return self
 
 
@@ -85,6 +95,7 @@ class EventoHistorial(BaseModel):
     recibido_en: datetime
     # Reimportación (CU-03): campos de datos que cambiaron; el estado anterior y el nuevo coinciden.
     campos_cambiados: list[str] = []
+    detalle: str | None = None
 
 
 def _hora(evento: Evento, fecha_ruta: date) -> datetime:
@@ -114,6 +125,8 @@ def post_estado(
             recibido_en,
             usuario_id=usuario.id,
             motivo=cuerpo.motivo,
+            nota_no_entrega=cuerpo.nota,
+            estado_esperado=cuerpo.estado_esperado,
             ocurrido_en=cuerpo.ocurrido_en,
             id_accion=cuerpo.id_accion,
         )
@@ -167,6 +180,7 @@ def get_historial(parada_id: int, sesion: SesionDep) -> list[EventoHistorial]:
             hora=_hora(e, ruta.fecha),
             recibido_en=e.recibido_en,
             campos_cambiados=list(e.datos.get("cambios", [])),
+            detalle=detalle_alerta(e.datos),
         )
         for e in eventos
     ]

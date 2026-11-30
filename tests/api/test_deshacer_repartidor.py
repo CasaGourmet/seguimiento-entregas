@@ -237,10 +237,16 @@ def test_si_la_oficina_corrigio_la_parada_no_se_pisa(
 
     assert r.status_code == 409
     assert "oficina" in r.json()["detail"]
-    assert _eventos(engine) == antes
+    assert _eventos(engine) == antes + 1
     with Session(engine) as s:
         parada = s.get_one(Parada, paradas[4])
         assert (parada.estado, parada.cobro) == (EstadoParada.NO_ENTREGADA, Cobro.SI)
+        conflicto = parada.eventos[-1]
+        assert conflicto.estado_anterior is conflicto.estado_nuevo is EstadoParada.NO_ENTREGADA
+        assert (conflicto.datos["tipo_alerta"], conflicto.datos["accion"]) == (
+            "CONFLICTO",
+            "DESHACER",
+        )
 
 
 def test_si_la_oficina_cerro_el_resto_en_tanda_no_se_reabre(

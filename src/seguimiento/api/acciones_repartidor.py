@@ -35,9 +35,16 @@ from seguimiento.api.links import LINK_NO_DISPONIBLE
 from seguimiento.api.paradas import AhoraDep, CambioDeParada, SesionDep
 from seguimiento.api.vista_repartidor import recorrido_del_repartidor
 from seguimiento.dominio.entidades import EstadoParada, MotivoNoEntrega, OrigenEvento
+from seguimiento.dominio.eventos import DeshacerEnConflicto
 from seguimiento.dominio.maquina_estados import TransicionInvalida
+from seguimiento.infra.servicio_alertas import registrar_conflicto
 from seguimiento.infra.servicio_links import buscar_ruta_por_token
-from seguimiento.infra.servicio_recorrido import CobroInvalido, cambiar_estado, deshacer_accion
+from seguimiento.infra.servicio_recorrido import (
+    ClaveDeAccionUsada,
+    CobroInvalido,
+    cambiar_estado,
+    deshacer_accion,
+)
 
 router = APIRouter(
     prefix="/api/repartidor",
@@ -100,7 +107,13 @@ def post_resultado_de_entrega(
         sesion.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
     except TransicionInvalida as error:
-        sesion.rollback()
+        if not isinstance(error, ClaveDeAccionUsada):
+            registrar_conflicto(
+                sesion, parada_id, cuerpo.id_accion, cuerpo.estado.value, ahora, cuerpo.ocurrido_en
+            )
+            sesion.commit()
+        else:
+            sesion.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     response.headers["Cache-Control"] = "no-store"
     return {"repetida": not eventos, **recorrido_del_repartidor(sesion, ruta)}
@@ -139,6 +152,12 @@ def post_deshacer(
     except LookupError as error:
         sesion.rollback()
         raise HTTPException(status.HTTP_404_NOT_FOUND, LINK_NO_DISPONIBLE) from error
+    except DeshacerEnConflicto as error:
+        registrar_conflicto(
+            sesion, parada_id, cuerpo.id_accion, "DESHACER", ahora, cuerpo.ocurrido_en
+        )
+        sesion.commit()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     except TransicionInvalida as error:
         sesion.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error

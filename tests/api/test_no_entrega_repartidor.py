@@ -210,11 +210,13 @@ def test_una_parada_que_ya_cerro_la_oficina_no_se_pisa(
     r = _no_entregar(cliente, link, paradas[2], motivo="OTRO", nota="Nadie atendió")
 
     assert r.status_code == 409
-    assert _eventos(engine) == antes
+    assert _eventos(engine) == antes + 1
     with Session(engine) as s:
         parada = s.get_one(Parada, paradas[2])
         assert parada.estado is EstadoParada.ENTREGADA  # la cerró la oficina: no se pisa
         assert parada.nota_no_entrega is None
+        assert parada.eventos[-1].datos["accion"] == "NO_ENTREGADA"
+        assert "Nadie atendió" not in str(parada.eventos[-1].datos)
 
 
 def test_una_entregada_no_se_cambia_a_no_entregada_desde_el_celular(
@@ -230,7 +232,7 @@ def test_una_entregada_no_se_cambia_a_no_entregada_desde_el_celular(
     antes = _eventos(engine)
 
     assert _no_entregar(cliente, link, paradas[2], motivo="RECHAZO").status_code == 409
-    assert _eventos(engine) == antes
+    assert _eventos(engine) == antes + 1
 
 
 def test_la_ultima_parada_no_entregada_deja_la_ruta_sin_llegando(

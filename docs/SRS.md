@@ -359,11 +359,11 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 <!-- end list -->
 
-  - **Postcondición:** evento registrado; la alerta deja de estar pendiente.
+  - **Postcondición:** se registra un evento de origen PANEL con el usuario y la resolución. Si se indicó una fecha prevista, queda en el historial. La parada conserva NO_ENTREGADA y la alerta deja de estar pendiente.
 
 #### CU-10 Corregir estado
 
-  - **FP:** desde el detalle de una parada, el usuario elige el estado correcto entre las transiciones permitidas por el panel (§10.2), y confirma, sin tener que escribir un motivo. El sistema registra un evento de origen PANEL con el usuario.
+  - **FP:** desde el detalle de una parada, el usuario elige el estado correcto entre las transiciones permitidas por el panel (§10.2) y confirma. Si el destino es NO_ENTREGADA, debe elegir el motivo de CU-14 y completar una nota al elegir "Otro". El sistema registra un evento de origen PANEL con el usuario. Si el estado cambió desde que se abrió el detalle, se rechaza la corrección y se muestra el estado actualizado.
 
 #### CU-12 Cerrar ruta en tanda
 
@@ -384,7 +384,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-14 Registrar no entrega
 
-  - Igual que CU-13, pero con "No pude". El repartidor elige el motivo (No había nadie / Dirección incorrecta o no encontrada / Rechazó el pedido / Otro). Si elige "Otro", la nota es obligatoria. El panel muestra la alerta de CU-09.
+  - Igual que CU-13, pero con "No entregado". El repartidor elige el motivo (No responde / Dirección incorrecta o no encontrada / Rechazó el pedido / Otro). Si elige "Otro", la nota es obligatoria. El panel muestra la alerta de CU-09.
 
 #### CU-15 Deshacer última acción
 
@@ -710,7 +710,8 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - CA: un "No pude" aparece en el contador en 30 segundos o menos; al elegir "Vuelve" desaparece.
+  - CA: un "No entregado" aparece en el contador en 30 segundos o menos; al elegir "Vuelve" desaparece.
+  - La bandeja muestra los conflictos de sincronización con parada, acción descartada y hora (RN-20). Al marcar un conflicto como revisado sale del contador. El historial conserva el evento del conflicto y el evento de revisión con el usuario. Reenviar la misma acción rechazada no duplica la alerta.
 
 <!-- end list -->
 
@@ -1034,7 +1035,7 @@ Estos valores **no** se discutieron en la entrevista. Se fijaron para que el doc
 | D1 | **Reprogramar** no calcula "el próximo día de la zona" (Q18), porque la zona **no está en el Excel**. El pedido queda A_REPROGRAMAR y se vincula cuando su comprobante aparece en una hoja futura. | CU-09, RF-30 |
 | D2 | Un error en una sola fila rechaza el archivo completo. | RF-06 |
 | D3 | Ruta identificada por fecha + nombre del repartidor. | RN-07 |
-| D4 | Motivos de no entrega: No había nadie / Dirección incorrecta / Rechazó / Otro. | CU-14 |
+| D4 | Motivos de no entrega: No responde / Dirección incorrecta / Rechazó / Otro. | CU-14 |
 | D5 | Texto del aviso y del mensaje al repartidor. **Aprobado por Alejo el 19/11/2026.** | RN-16, RN-17 |
 | D6 | La purga borra también el nombre del cliente (además de teléfono y dirección), y el comentario. | RN-18 |
 | D7 | Sesión del panel de 12 horas; bloqueo de 15 minutos tras 5 intentos. | RF-02, RF-03 |

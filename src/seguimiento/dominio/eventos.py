@@ -36,6 +36,10 @@ class DeshacerNoPermitido(TransicionInvalida):
     """El repartidor ya no puede deshacer: pasó la ventana o el panel corrigió el estado."""
 
 
+class DeshacerEnConflicto(DeshacerNoPermitido):
+    """Otra acción válida cambió la ruta antes de recibir el deshacer."""
+
+
 def hora_efectiva(
     ocurrido_en: datetime | None, recibido_en: datetime, fecha_ruta: date
 ) -> datetime:

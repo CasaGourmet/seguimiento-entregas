@@ -24,11 +24,12 @@ from seguimiento.dominio.entidades import (
     MotivoNoEntrega,
     OrigenEvento,
 )
+from seguimiento.dominio.eventos import DeshacerEnConflicto, hora_efectiva
 from seguimiento.dominio.eventos import Evento as EventoDominio
-from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.dominio.recorrido import Recorrido
 from seguimiento.infra.modelos import Evento, Parada, Ruta
+from seguimiento.infra.servicio_alertas import CONFLICTO, REVISION, TIPO_ALERTA, conflicto_previo
 
 
 class CobroInvalido(ValueError):
@@ -93,7 +94,11 @@ def _cargar(sesion: Session, ruta_id: int) -> tuple[Ruta, Recorrido]:
     recorrido = Recorrido.reconstruir(
         ruta.fecha,
         paradas,
-        [_a_dominio(e, ruta) for e in eventos],
+        [
+            _a_dominio(e, ruta)
+            for e in eventos
+            if e.datos.get(TIPO_ALERTA) not in (CONFLICTO, REVISION)
+        ],
         salio=ruta.estado is not EstadoRuta.PROGRAMADA,
     )
     return ruta, recorrido
@@ -192,6 +197,7 @@ def cambiar_estado(
     usuario_id: int | None = None,
     motivo: MotivoNoEntrega | None = None,
     nota_no_entrega: str | None = None,
+    estado_esperado: EstadoParada | None = None,
     ocurrido_en: datetime | None = None,
     id_accion: UUID | None = None,
 ) -> list[Evento]:
@@ -205,6 +211,10 @@ def cambiar_estado(
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
     if _ya_aplicada(sesion, parada_id, id_accion):
         return []
+    if estado_esperado is not None and recorrido.estado(parada_id) is not estado_esperado:
+        raise TransicionInvalida("La parada cambió desde que se abrió el detalle")
+    if origen is OrigenEvento.REPARTIDOR and conflicto_previo(sesion, parada_id, id_accion):
+        raise TransicionInvalida("Esa acción del repartidor ya fue rechazada por conflicto")
     cobro = None
     if origen is OrigenEvento.REPARTIDOR and hacia is EstadoParada.ENTREGADA:
         # Se lee con la ruta ya bloqueada, por si cambió desde la primera consulta.
@@ -260,6 +270,8 @@ def deshacer_accion(
     ruta, recorrido = _cargar(sesion, parada.ruta_id)
     if _ya_aplicada(sesion, parada_id, id_accion):
         return []
+    if conflicto_previo(sesion, parada_id, id_accion):
+        raise DeshacerEnConflicto("Ese deshacer ya fue rechazado por conflicto")
     nuevos = recorrido.deshacer(
         parada_id, deshace, recibido_en, ocurrido_en=ocurrido_en, id_accion=id_accion
     )

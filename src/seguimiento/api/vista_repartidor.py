@@ -9,9 +9,14 @@
 La pantalla registra el resultado de cada parada con "Entregado" (y "¿Cobraste?" si es efectivo,
 HU-09) o "No entregado" con su motivo (HU-10), por `acciones_repartidor`. Después de cada toque
 muestra "Deshacer" durante 2 minutos (HU-11): solo para la última acción y una sola vez.
-Trabajar sin señal (HU-12) viene después.
+
+Sin señal (HU-12, RF-20, CU-17): un service worker (`GET /r/sw.js`) guarda la pantalla en la
+primera visita y la sirve cuando no hay conexión; la página guarda en IndexedDB la última ruta, la
+cola de acciones, el último toque y los avisos, y reenvía la cola sola (cada 30 s, al volver la
+señal y al abrir la pantalla) con la misma `id_accion`, de a una y en orden.
 """
 
+import hashlib
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -85,17 +90,37 @@ def get_paradas(
     return recorrido_del_repartidor(sesion, ruta)
 
 
+_CABECERAS_PAGINA = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",  # el token viaja en la dirección: que no se filtre
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+@pantalla.get("/r/sw.js")
+def get_service_worker() -> Response:
+    """El service worker que deja abrir la pantalla sin señal (HU-12, RF-20).
+
+    Vive bajo /r/ para que su alcance sea justo ese: solo toca la pantalla del repartidor.
+    Se declara antes que `/r/{token}`; un token real (base64url, sin puntos) nunca se llama así.
+    """
+    return Response(
+        SERVICE_WORKER,
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex, nofollow"},
+    )
+
+
+@pantalla.get("/r/shell", response_class=HTMLResponse)
+def get_cascara() -> HTMLResponse:
+    """La misma pantalla, para que el service worker la guarde al instalarse (HU-12)."""
+    return HTMLResponse(PAGINA, headers=_CABECERAS_PAGINA)
+
+
 @pantalla.get("/r/{token}", response_class=HTMLResponse)
 def get_pantalla(token: str) -> HTMLResponse:
     """La pantalla del repartidor. No depende del token: ver el docstring del módulo."""
-    return HTMLResponse(
-        PAGINA,
-        headers={
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",  # el token viaja en la dirección: que no se filtre
-            "X-Robots-Tag": "noindex, nofollow",
-        },
-    )
+    return HTMLResponse(PAGINA, headers=_CABECERAS_PAGINA)
 
 
 PAGINA = """<!doctype html>
@@ -114,7 +139,12 @@ main{padding:12px 16px 160px;max-width:36rem;margin:0 auto}
 #mensaje{padding:24px 16px;font-size:1.125rem;text-align:center}
 #aviso{position:sticky;top:0;z-index:5;margin:0 0 12px;padding:12px;border-radius:8px;
 background:#fff3d6;border:2px solid var(--ambar);font-weight:700}
+#aviso p{margin:0 0 8px}
 #aviso button{margin-top:8px}
+#estado{margin:0 0 12px;padding:12px;border-radius:8px;background:#fff3d6;
+border:2px solid var(--ambar);font-weight:700}
+#estado[hidden],#aviso[hidden]{display:none}
+#estado button{margin-top:8px}
 ol{list-style:none;margin:0;padding:0}
 li{background:#fff;border:2px solid var(--borde);border-radius:10px;padding:12px;margin:0 0 12px;
 overflow-wrap:anywhere}
@@ -165,6 +195,7 @@ font:inherit;border:2px solid var(--borde);border-radius:10px}
 </style></head><body>
 <header><h1>Mi recorrido</h1><p id="encabezado"></p></header>
 <main><p id="mensaje" role="status">Cargando tu ruta...</p>
+<div id="estado" role="status" hidden></div>
 <div id="aviso" role="alert" hidden></div><ol id="paradas"></ol></main>
 <div id="deshacer" hidden><p id="deshacer-texto" aria-live="polite"></p>
 <button type="button" class="grande" id="deshacer-boton">Deshacer</button></div>
@@ -196,20 +227,29 @@ Confirmar: no entregado</button>
   var api = "/api/repartidor/" + encodeURIComponent(token);
   var mensaje = document.getElementById("mensaje");
   var aviso = document.getElementById("aviso");
+  var estadoEl = document.getElementById("estado");
   var lista = document.getElementById("paradas");
   var dialogo = document.getElementById("cobro");
   // servidor: la última ruta que mandó el servidor. cola: acciones tocadas que el servidor
   // todavía no confirmó, en orden; se muestran ya hechas (RNF-07) y se envían de a una.
+  // Las dos (y el último toque y los avisos) quedan guardadas en el celular (HU-12).
   var servidor = null;
   var cola = [];
+  var avisos = [];
   var enviando = false;
+  var refrescando = false;
   var linkMuerto = false;
+  var sinSenal = false;  // el último intento de hablar con el servidor falló
+  var sinAlmacen = false;  // el celular no deja guardar datos: la cola solo vive en pantalla
+  var version = 0;  // sube cada vez que cambia `servidor`: descarta respuestas viejas
   var paradaEnCobro = null;
   var paradaEnMotivo = null;
   // ultima: el último toque, que se puede deshacer durante 2 minutos (HU-11, CU-15).
   var ultima = null;
   var reloj = null;
   var PLAZO_DESHACER = 2 * 60 * 1000;
+  var ESPERA_RED = 20 * 1000;  // sin respuesta en 20 s: se da por perdido y se reintenta
+  var CADA = 30 * 1000;  // reintento automático (CU-17)
   var SIN_LINK = "Link no disponible. Pedile uno nuevo a Casa Gourmet.";
 
   function el(tag, clase, texto) {
@@ -232,15 +272,109 @@ Confirmar: no entregado</button>
     return [h.slice(0, 4), h.slice(4, 6), h.slice(6, 8), h.slice(8, 10), h.slice(10)]
       .map(function (g) { return g.join(""); }).join("-");
   }
-  function avisar(texto, conReintento) {
-    aviso.textContent = texto;
-    if (conReintento) {
-      var b = el("button", "grande", "Reintentar");
+
+  // --- Lo que queda guardado en el celular (RF-20, RNF-13) ----------------------------------
+  // Una sola entrada por link en IndexedDB: la cola, el último toque, los avisos y la última
+  // ruta recibida. Así reabrir la pantalla (con o sin señal) no pierde nada.
+  var almacen = null;
+  var escritura = Promise.resolve();
+  function conAlmacen() {
+    if (!almacen) {
+      almacen = new Promise(function (ok, fallo) {
+        if (!window.indexedDB) return fallo(new Error("sin IndexedDB"));
+        var pedido = indexedDB.open("repartidor", 1);
+        pedido.onupgradeneeded = function () { pedido.result.createObjectStore("rutas"); };
+        pedido.onsuccess = function () { ok(pedido.result); };
+        pedido.onerror = function () { fallo(pedido.error); };
+        pedido.onblocked = function () { fallo(new Error("bloqueada")); };
+      });
+    }
+    return almacen;
+  }
+  function leerGuardado() {
+    return conAlmacen().then(function (bd) {
+      return new Promise(function (ok, fallo) {
+        var q = bd.transaction("rutas", "readonly").objectStore("rutas").get(token);
+        q.onsuccess = function () { ok(q.result || null); };
+        q.onerror = function () { fallo(q.error); };
+      });
+    }).catch(function () { sinAlmacen = true; return null; });
+  }
+  function escribir(valor) {  // valor null = borrar
+    return conAlmacen().then(function (bd) {
+      return new Promise(function (ok, fallo) {
+        var tx = bd.transaction("rutas", "readwrite");
+        if (valor) tx.objectStore("rutas").put(valor, token);
+        else tx.objectStore("rutas").delete(token);
+        tx.oncomplete = function () { ok(); };
+        tx.onerror = function () { fallo(tx.error); };
+        tx.onabort = function () { fallo(tx.error); };
+      });
+    });
+  }
+  function guardar() {
+    var foto = linkMuerto ? null : JSON.parse(JSON.stringify({
+      cola: cola, ultima: ultima, avisos: avisos, servidor: servidor, guardado: Date.now()
+    }));
+    escritura = escritura.then(function () { return escribir(foto); }).catch(function () {
+      if (!sinAlmacen) { sinAlmacen = true; pintarEstado(); }
+    });
+    return escritura;
+  }
+  function limpiarViejos() {  // lo de otros días ya no sirve: los links vencen a la medianoche
+    conAlmacen().then(function (bd) {
+      var q = bd.transaction("rutas", "readwrite").objectStore("rutas").openCursor();
+      q.onsuccess = function () {
+        var c = q.result;
+        if (!c) return;
+        var v = c.value;
+        if (c.key !== token && (!v || !v.guardado || Date.now() - v.guardado > 3 * 86400000)) {
+          c.delete();
+        }
+        c.continue();
+      };
+    }).catch(function () {});
+  }
+
+  // --- Avisos y estado de la conexión (CU-17) -----------------------------------------------
+  function avisar(texto) {
+    if (texto === null) avisos = [];
+    else if (avisos.indexOf(texto) < 0) avisos.push(texto);
+    pintarAvisos();
+    guardar();
+  }
+  function pintarAvisos() {
+    aviso.textContent = "";
+    avisos.forEach(function (t) { aviso.appendChild(el("p", "", t)); });
+    if (avisos.length) {
+      var b = el("button", "grande secundario", "Entendido");
       b.type = "button";
-      b.addEventListener("click", function () { avisar(null); enviar(); });
+      b.addEventListener("click", function () { avisar(null); });
       aviso.appendChild(b);
     }
-    aviso.hidden = !texto;
+    aviso.hidden = !avisos.length;
+  }
+  function pintarEstado() {
+    var n = cola.length;
+    var texto = "";
+    if (n) {
+      texto = (sinSenal ? "Sin señal. " : "") + n + (n === 1 ? " pendiente" : " pendientes") +
+        " de enviar." + (sinSenal ? " Se envían solas cuando vuelva la señal." : "");
+    } else if (sinSenal && servidor) {
+      texto = "Sin señal. Estás viendo la última ruta guardada en este celular.";
+    }
+    if (sinAlmacen) {
+      texto += (texto ? " " : "") + "Este celular no guarda datos sin señal: no cierres esta " +
+        "pantalla hasta que se envíe todo.";
+    }
+    estadoEl.textContent = texto;
+    if (n && !linkMuerto) {
+      var b = el("button", "grande secundario", "Enviar ahora");
+      b.type = "button";
+      b.addEventListener("click", function () { enviar(); });
+      estadoEl.appendChild(b);
+    }
+    estadoEl.hidden = !texto;
   }
 
   // Lo que se ve: lo del servidor con las acciones de la cola ya aplicadas.
@@ -275,7 +409,9 @@ Confirmar: no entregado</button>
     if (p.hora) fila.appendChild(el("span", "hora", p.hora));
     li.appendChild(fila);
     li.appendChild(el("span", "estado", p.estado_texto));
-    if (p.pendiente) li.appendChild(el("span", "enviando", "Enviando..."));
+    if (p.pendiente) {
+      li.appendChild(el("span", "enviando", sinSenal ? "Pendiente de enviar" : "Enviando..."));
+    }
     if (p.cobrar_efectivo) li.appendChild(el("span", "cobrar", "COBRAR EFECTIVO"));
     if (p.estado === "ENTREGADA" && p.cobro === "SI") {
       li.appendChild(el("p", "", "Efectivo cobrado"));
@@ -308,6 +444,7 @@ Confirmar: no entregado</button>
     return li;
   }
   function dibujar(irALlegando) {
+    if (!servidor) return;
     var paradas = vista();
     lista.textContent = "";
     var llegando = null;
@@ -316,6 +453,7 @@ Confirmar: no entregado</button>
       if (p.estado === "LLEGANDO") llegando = li;
       lista.appendChild(li);
     });
+    pintarEstado();
     if (irALlegando && llegando) llegando.scrollIntoView({block: "center"});
   }
 
@@ -390,8 +528,8 @@ Confirmar: no entregado</button>
       resultado);
     cola.push({tipo: "estado", parada_id: p.id, orden: p.orden, cuerpo: cuerpo});
     ofrecerDeshacer(p, cuerpo);
-    dibujar(false);  // se ve al instante, sin esperar al servidor (RNF-07)
-    enviar();
+    dibujar(false);  // se ve al instante, sin esperar al celular ni al servidor (RNF-07)
+    guardar().then(enviar);  // primero queda guardada en el celular, después sale (RNF-13)
   }
 
   // --- Deshacer el último toque durante 2 minutos (CU-15) -----------------------------------
@@ -409,9 +547,11 @@ Confirmar: no entregado</button>
     mostrarDeshacer();
   }
   function quitarDeshacer() {
+    var habia = !!ultima;
     ultima = null;
     if (reloj) { clearInterval(reloj); reloj = null; }
     barra.hidden = true;
+    if (habia) guardar();
   }
   function mostrarDeshacer() {
     var falta = ultima ? ultima.hasta - Date.now() : 0;
@@ -435,9 +575,8 @@ Confirmar: no entregado</button>
       cola.push({tipo: "deshacer", parada_id: u.parada_id, orden: u.orden, cuerpo: {
         id_accion: nuevaClave(), deshace: u.clave, ocurrido_en: new Date().toISOString()}});
     }
-    avisar(null);
     dibujar(false);
-    enviar();
+    guardar().then(enviar);
   });
   // Si una acción se descarta, también su deshacer pendiente y la barra que la ofrece.
   function descartar(accion) {
@@ -445,22 +584,60 @@ Confirmar: no entregado</button>
     if (ultima && ultima.clave === accion.cuerpo.id_accion) quitarDeshacer();
   }
 
-  // --- Envío, de a una y en orden ------------------------------------------------------------
+  // --- Hablar con el servidor ----------------------------------------------------------------
+  function pedir(url, opciones) {
+    var control = window.AbortController ? new AbortController() : null;
+    var corte = setTimeout(function () { if (control) control.abort(); }, ESPERA_RED);
+    opciones.cache = "no-store";
+    if (control) opciones.signal = control.signal;
+    return fetch(url, opciones).then(function (r) {
+      clearTimeout(corte);
+      return r;
+    }, function (e) {
+      clearTimeout(corte);
+      throw e;
+    });
+  }
+  function morir() {  // el link ya no sirve: se borra todo lo guardado
+    linkMuerto = true;
+    cola = [];
+    avisos = [];
+    servidor = null;
+    quitarDeshacer();
+    enviando = false;
+    lista.textContent = "";
+    mensaje.hidden = false;
+    mensaje.textContent = SIN_LINK;
+    estadoEl.hidden = true;
+    aviso.hidden = true;
+    escritura = escritura.then(function () { return escribir(null); }).catch(function () {});
+  }
+
+  // Envío de a una acción y en orden. Sin señal queda en la cola y se reintenta sola: cada
+  // 30 s, al volver la conexión y al volver a abrir la pantalla (CU-17).
   function enviar() {
     if (enviando || !cola.length || linkMuerto) return;
+    if (navigator.onLine === false) {  // el celular sabe que no hay red: ni se intenta
+      sinSenal = true;
+      return dibujar(false);
+    }
     enviando = true;
     var accion = cola[0];
     var deshacer = accion.tipo === "deshacer";
-    accion.intentada = true;
-    fetch(api + "/paradas/" + accion.parada_id + (deshacer ? "/deshacer" : "/estado"), {
-      method: "POST", cache: "no-store",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(accion.cuerpo)
+    accion.intentada = true;  // desde acá el servidor pudo recibirla: el deshacer va detrás
+    guardar().then(function () {
+      return pedir(api + "/paradas/" + accion.parada_id + (deshacer ? "/deshacer" : "/estado"), {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(accion.cuerpo)
+      });
     }).then(function (r) {
+      sinSenal = false;
       if (r.ok) {
         return r.json().then(function (datos) {
           cola.shift();
           servidor = datos;
+          version++;
           listo(true);
         });
       }
@@ -470,7 +647,7 @@ Confirmar: no entregado</button>
           avisar("No se pudo deshacer la parada " + accion.orden + ". " +
             (error.detail || "") + " Si hace falta, avisale a la oficina.");
           return pedirRuta();
-        }).then(function () { listo(false); });
+        }).then(function (datos) { servidor = datos; version++; listo(false); });
       }
       if (r.status === 409) {
         cola.shift();
@@ -478,17 +655,9 @@ Confirmar: no entregado</button>
         avisar("La parada " + accion.orden + " ya había cambiado (por ejemplo, la cerró la " +
           "oficina). Te mostramos cómo quedó." +
           (accion.cuerpo.cobrado === true ? " Si cobraste, avisale a la oficina." : ""));
-        return pedirRuta().then(function () { listo(false); });
+        return pedirRuta().then(function (datos) { servidor = datos; version++; listo(false); });
       }
-      if (r.status === 404) {
-        linkMuerto = true;
-        cola = [];
-        quitarDeshacer();
-        enviando = false;
-        avisar(SIN_LINK);
-        dibujar(false);
-        return;
-      }
+      if (r.status === 404) return morir();
       if (r.status === 422) {
         cola.shift();
         descartar(accion);
@@ -500,44 +669,158 @@ Confirmar: no entregado</button>
     }).catch(function () {
       // No se sabe si llegó: queda en la cola y se reenvía con la MISMA clave.
       enviando = false;
-      avisar("No se pudo enviar. Revisá la señal y reintentá.", true);
+      sinSenal = true;
+      dibujar(false);
     });
   }
   function listo(irALlegando) {
     enviando = false;
-    if (!cola.length && aviso.querySelector("button")) avisar(null);
     dibujar(irALlegando);
-    enviar();
+    guardar().then(enviar);
   }
   window.addEventListener("beforeunload", function (e) {
-    if (cola.length) { e.preventDefault(); e.returnValue = ""; }
+    // Con el celular guardando datos no hace falta frenar al repartidor: no se pierde nada.
+    if (sinAlmacen && cola.length) { e.preventDefault(); e.returnValue = ""; }
   });
 
   function pedirRuta() {
-    return fetch(api + "/paradas", {cache: "no-store"})
-      .then(function (r) {
-        if (r.status === 404) throw new Error(SIN_LINK);
-        if (!r.ok) throw new Error("No pudimos cargar tu ruta. Probá de nuevo en un rato.");
-        return r.json();
-      })
-      .then(function (datos) { servidor = datos; });
+    return pedir(api + "/paradas", {}).then(function (r) {
+      if (r.status === 404) { var m = new Error(SIN_LINK); m.muerto = true; throw m; }
+      if (!r.ok) throw new Error("No pudimos cargar tu ruta. Probá de nuevo en un rato.");
+      return r.json();
+    }, function () {
+      var e = new Error("Sin señal."); e.red = true; throw e;
+    });
   }
-  function mostrar() {
+  function mostrar(irALlegando) {
     var fecha = servidor.ruta.fecha.split("-").reverse().join("/");
     document.getElementById("encabezado").textContent = servidor.ruta.repartidor + " · " + fecha;
     if (!servidor.paradas.length) {
+      mensaje.hidden = false;
       mensaje.textContent = "Tu ruta no tiene paradas.";
+      pintarEstado();
       return;
     }
     mensaje.hidden = true;
-    dibujar(true);
+    dibujar(irALlegando);
+  }
+  // Vuelve a pedir la ruta (la oficina pudo cambiar algo), pero solo si no hay nada por enviar
+  // y nada cambió mientras tanto: lo pendiente va primero y su respuesta ya trae la ruta nueva.
+  function refrescar(irALlegando) {
+    if (enviando || cola.length || linkMuerto || refrescando) return Promise.resolve();
+    refrescando = true;
+    var antes = version;
+    return pedirRuta().then(function (datos) {
+      refrescando = false;
+      sinSenal = false;
+      if (antes !== version || cola.length || enviando) return;
+      // Si no cambió nada no se vuelve a dibujar: así no se pierde un toque a medias.
+      var igual = servidor && JSON.stringify(datos) === JSON.stringify(servidor);
+      servidor = datos;
+      version++;
+      guardar();
+      if (!igual || mensaje.hidden === false) mostrar(irALlegando);
+      else pintarEstado();
+    }).catch(function (e) {
+      refrescando = false;
+      if (e.muerto) return morir();
+      if (e.red) sinSenal = true;
+      if (servidor) { pintarEstado(); return; }
+      mensaje.hidden = false;
+      mensaje.textContent = e.red
+        ? "Sin señal. Abrí este link una vez con señal para guardar tu ruta en el celular."
+        : e.message;
+    });
+  }
+  function sincronizar(irALlegando) {
+    if (cola.length) enviar();
+    else refrescar(irALlegando);
   }
 
-  pedirRuta()
-    .then(mostrar)
-    .catch(function (e) {
-      mensaje.textContent = e.message || "No pudimos cargar tu ruta.";
+  function arrancar() {
+    if ("serviceWorker" in navigator) {  // abrir el link sin señal (RF-20): ver /r/sw.js
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("/r/sw.js", {scope: "/r/"}).catch(function () {});
+      });
+    }
+    leerGuardado().then(function (g) {
+      if (g) {
+        cola = Array.isArray(g.cola) ? g.cola : [];
+        avisos = Array.isArray(g.avisos) ? g.avisos : [];
+        servidor = g.servidor || null;
+        if (g.ultima && g.ultima.hasta > Date.now()) {  // la barra "Deshacer" vuelve (HU-11)
+          ultima = g.ultima;
+          reloj = setInterval(mostrarDeshacer, 1000);
+          mostrarDeshacer();
+        }
+      }
+      pintarAvisos();
+      if (servidor) mostrar(true);  // al instante, con lo último que se guardó
+      else pintarEstado();
+      limpiarViejos();
+      sincronizar(true);
     });
+    setInterval(function () { if (cola.length) enviar(); }, CADA);  // reintento (CU-17)
+    window.addEventListener("online", function () { sincronizar(false); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") sincronizar(false);
+    });
+  }
+  arrancar();
 })();
 </script></body></html>
 """
+
+# El service worker guarda la pantalla (que es igual para todos los links) y la sirve cuando no hay
+# señal. Nunca toca la API ni guarda datos: la ruta y la cola viven en IndexedDB, dentro de la
+# página. Con señal, siempre manda la pantalla nueva del servidor; la guardada es solo el respaldo.
+# VERSION cambia con cada cambio de la pantalla o de este archivo: el navegador instala el nuevo.
+SERVICE_WORKER = """// Casa Gourmet - pantalla del repartidor sin señal (HU-12). Versión __VERSION__
+var CACHE = "repartidor-__VERSION__";
+var CASCARA = "/r/shell";
+var ESPERA = 4000;  // con señal mala, a los 4 s se abre la pantalla guardada
+
+self.addEventListener("install", function (evento) {
+  evento.waitUntil(
+    caches.open(CACHE)
+      .then(function (c) { return c.add(new Request(CASCARA, {cache: "reload"})); })
+      .then(function () { return self.skipWaiting(); })
+  );
+});
+
+self.addEventListener("activate", function (evento) {
+  evento.waitUntil(
+    caches.keys().then(function (nombres) {
+      return Promise.all(nombres.filter(function (n) {
+        return n.indexOf("repartidor-") === 0 && n !== CACHE;
+      }).map(function (n) { return caches.delete(n); }));
+    }).then(function () { return self.clients.claim(); })
+  );
+});
+
+self.addEventListener("fetch", function (evento) {
+  var pedido = evento.request;
+  if (pedido.mode !== "navigate" || pedido.method !== "GET") return;
+  var url = new URL(pedido.url);
+  if (url.origin !== self.location.origin || url.pathname.indexOf("/r/") !== 0) return;
+  if (url.pathname === "/r/sw.js") return;
+  evento.respondWith(
+    caches.open(CACHE).then(function (cache) {
+      return cache.match(CASCARA).then(function (guardada) {
+        var red = fetch(pedido).then(function (r) {
+          if (!r || !r.ok) return guardada || r;
+          cache.put(CASCARA, r.clone());
+          return r;
+        });
+        if (!guardada) return red;
+        var espera = new Promise(function (ok) {
+          setTimeout(function () { ok(guardada); }, ESPERA);
+        });
+        return Promise.race([red.catch(function () { return guardada; }), espera]);
+      });
+    })
+  );
+});
+"""
+VERSION_PAGINA = hashlib.sha256((PAGINA + SERVICE_WORKER).encode()).hexdigest()[:12]
+SERVICE_WORKER = SERVICE_WORKER.replace("__VERSION__", VERSION_PAGINA)

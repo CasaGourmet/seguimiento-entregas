@@ -221,3 +221,42 @@ def test_la_pantalla_pide_el_motivo_de_la_no_entrega(cliente: TestClient, token:
     assert 'id="motivo-confirmar"' in html and "disabled" in html  # sin motivo no se confirma
     assert ">Volver<" in html  # Volver no marca nada
     assert "NO_ENTREGADA" in html and "No entregada" in html  # se ve al instante (RNF-07)
+
+
+def test_el_service_worker_sirve_bajo_r_y_no_se_guarda_en_cache(
+    cliente: TestClient, token: str
+) -> None:
+    """HU-12: /r/sw.js (alcance solo /r/) y la cáscara que guarda para abrir sin señal."""
+    r = cliente.get("/r/sw.js")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/javascript")
+    assert r.headers["cache-control"] == "no-cache"  # el navegador revisa si hay uno nuevo
+    assert "__VERSION__" not in r.text
+    assert token not in r.text and "/api/" not in r.text  # no toca la API ni lleva datos
+    assert '"/r/shell"' in r.text and '"navigate"' in r.text
+
+    cascara = cliente.get("/r/shell")
+    assert cascara.status_code == 200
+    assert cascara.text == cliente.get(f"/r/{token}").text  # es la misma pantalla
+    assert cascara.headers["cache-control"] == "no-store"
+
+
+def test_el_service_worker_cambia_de_version_con_la_pantalla() -> None:
+    from seguimiento.api import vista_repartidor as v
+
+    assert v.VERSION_PAGINA in v.SERVICE_WORKER
+    otra = v.hashlib.sha256((v.PAGINA + "x" + v.SERVICE_WORKER).encode()).hexdigest()[:12]
+    assert otra != v.VERSION_PAGINA
+
+
+def test_la_pantalla_guarda_lo_pendiente_en_el_celular_y_reenvia(
+    cliente: TestClient, token: str
+) -> None:
+    """HU-12: cola persistente, estado de conexión y reenvío automático."""
+    html = cliente.get(f"/r/{token}").text
+    assert "indexedDB" in html and '"/r/sw.js"' in html
+    assert 'id="estado"' in html and "pendientes" in html and "de enviar" in html
+    assert "Enviar ahora" in html  # reintento manual además del automático
+    assert "30 * 1000" in html and '"online"' in html and "visibilitychange" in html
+    assert "AbortController" in html  # una señal colgada no frena la cola para siempre
+    assert "No pude" not in html

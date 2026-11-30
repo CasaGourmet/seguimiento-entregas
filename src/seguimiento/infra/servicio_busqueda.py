@@ -21,7 +21,7 @@ from seguimiento.dominio.busqueda import (
 from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.franja import calcular_franja
-from seguimiento.dominio.tablero import TEXTO_ESTADO
+from seguimiento.dominio.tablero import TEXTO_ESTADO, texto_pago
 from seguimiento.dominio.tiempo import a_art, formatear_art
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta, Usuario
 
@@ -69,8 +69,7 @@ class Detalle:
     direccion: str | None
     comentario: str | None
     nota_no_entrega: str | None
-    forma_pago: str
-    cobro: str
+    pago: str  # mismo texto que el tablero: 'Abonado', 'Efectivo · cobrado'...
     historial: list[EventoDelHistorial]
 
 
@@ -177,7 +176,6 @@ def detalle(sesion: Session, parada_id: int) -> Detalle:
         direccion=parada.direccion,
         comentario=parada.comentario,
         nota_no_entrega=parada.nota_no_entrega,
-        forma_pago=parada.forma_pago.value,
-        cobro=parada.cobro.value,
+        pago=texto_pago(parada.forma_pago, parada.cobro),
         historial=historial,
     )

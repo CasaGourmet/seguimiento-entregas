@@ -79,8 +79,7 @@ def get_detalle(parada_id: int, sesion: SesionDep, response: Response) -> dict[s
         "direccion": d.direccion,
         "comentario": d.comentario,
         "nota_no_entrega": d.nota_no_entrega,
-        "forma_pago": d.forma_pago,
-        "cobro": d.cobro,
+        "pago": d.pago,
         "historial": [
             {
                 "cuando": e.cuando,
@@ -242,7 +241,7 @@ function dibujarDetalle(d) {
     ['Ruta', `${d.ruta} · ${d.fecha}`], ['Estado', d.estado_texto], ['Franja', d.franja],
     ['Teléfono', d.telefono], ['Dirección', d.direccion], ['Localidad', d.localidad],
     ['Comentario', d.comentario], ['Nota de no entrega', d.nota_no_entrega],
-    ['Forma de pago', d.forma_pago], ['Cobro', d.cobro],
+    ['Pago', d.pago],
   ].forEach(([k, v]) => {
     if (v === null || v === undefined || v === '') {
       if (['Teléfono', 'Dirección'].includes(k)) {

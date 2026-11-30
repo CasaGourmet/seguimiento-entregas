@@ -37,7 +37,7 @@ def test_nombre_sin_prefijo_particular(razon_social: str | None, esperado: str |
 def test_texto_aprobado_con_franja() -> None:
     texto = texto_aviso("Juana Ficticia", calcular_franja(time(9, 55)), LINK)
     assert texto == (
-        "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió 🚚 "
+        "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió. "
         "Llega hoy entre las 09:30 y las 11:30. Podés seguirlo acá: " + LINK
     )
 
@@ -46,6 +46,12 @@ def test_texto_sin_hora_y_sin_nombre() -> None:
     texto = texto_aviso(None, calcular_franja(None), LINK)
     assert texto.startswith("¡Hola! Tu pedido de Casa Gourmet ya salió")
     assert "Llega hoy durante el día." in texto
+
+
+def test_el_texto_no_lleva_caracteres_fuera_del_plano_basico() -> None:
+    """WhatsApp Desktop (Windows) rompe los emojis de 4 bytes que llegan por wa.me."""
+    texto = texto_aviso("X", calcular_franja(time(9, 55)), LINK)
+    assert all(ord(c) <= 0xFFFF for c in texto)
 
 
 def test_el_link_va_al_final_sin_punto_pegado() -> None:

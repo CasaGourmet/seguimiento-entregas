@@ -28,11 +28,12 @@ def texto_aviso(nombre: str | None, franja: Franja, link: str) -> str:
     """Texto aprobado por Alejo el 19/11/2026 (RN-16).
 
     Sin nombre se saluda con "¡Hola!". Después del link no va punto: algunos teléfonos lo pegan
-    al link y el cliente abriría una dirección que no existe.
+    al link y el cliente abriría una dirección que no existe. Sin el emoji del camión de RN-16:
+    WhatsApp Desktop para Windows lo recibe roto ("�") cuando llega por wa.me (prueba del 30/11).
     """
     saludo = f"¡Hola {nombre}!" if nombre else "¡Hola!"
     return (
-        f"{saludo} Tu pedido de Casa Gourmet ya salió \N{DELIVERY TRUCK} "
+        f"{saludo} Tu pedido de Casa Gourmet ya salió. "
         f"Llega hoy {franja.texto}. Podés seguirlo acá: {link}"
     )
 

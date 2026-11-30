@@ -19,6 +19,7 @@ from seguimiento.dominio.seguimiento import (
     vista_cliente,
 )
 from seguimiento.infra.modelos import Evento, LinkAcceso, Parada, Pedido, Ruta
+from seguimiento.infra.servicio_alertas import TIPO_ALERTA
 
 
 @dataclass(frozen=True)
@@ -28,9 +29,15 @@ class LinkDeSeguimiento:
 
 
 def _ultimo_cambio(sesion: Session, parada: Parada, ruta: Ruta) -> datetime | None:
-    """Hora del último evento de la parada (RN-20), o None si no tiene eventos."""
+    """Hora del último evento de seguimiento. Las alertas internas no extienden el link."""
     evento = sesion.scalars(
-        select(Evento).where(Evento.parada_id == parada.id).order_by(Evento.id.desc()).limit(1)
+        select(Evento)
+        .where(
+            Evento.parada_id == parada.id,
+            Evento.datos[TIPO_ALERTA].astext.is_(None),
+        )
+        .order_by(Evento.id.desc())
+        .limit(1)
     ).one_or_none()
     if evento is None:
         return None

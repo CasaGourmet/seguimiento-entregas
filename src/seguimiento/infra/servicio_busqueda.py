@@ -24,6 +24,7 @@ from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.tablero import TEXTO_ESTADO
 from seguimiento.dominio.tiempo import a_art, formatear_art
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta, Usuario
+from seguimiento.infra.servicio_alertas import detalle_alerta
 
 
 class ConsultaCorta(ValueError):
@@ -167,7 +168,7 @@ def detalle(sesion: Session, parada_id: int) -> Detalle:
             origen=TEXTO_ORIGEN[e.origen],
             quien=_quien(e, ruta, usuarios),
             motivo=None if e.motivo is None else TEXTO_MOTIVO[e.motivo],
-            detalle=texto_cambios((e.datos or {}).get("cambios")),
+            detalle=detalle_alerta(e.datos) or texto_cambios(e.datos.get("cambios")),
         )
         for e in eventos
     ]

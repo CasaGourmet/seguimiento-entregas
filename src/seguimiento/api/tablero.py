@@ -498,6 +498,7 @@ def pantalla(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Resp
         "Tablero del día - Casa Gourmet",
         _PAGINA,
         extra_head=f'<meta name="csrf-token" content="{escape(encontrada[1].csrf)}">',
+        panel=True,
     )
     # La fecha de hoy (Argentina) la fija el servidor: no depende del reloj de la PC.
     respuesta.body = respuesta.body.replace(

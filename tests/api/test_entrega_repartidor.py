@@ -171,9 +171,11 @@ def test_una_parada_que_ya_cerro_la_oficina_no_se_pisa(
     r = _entregar(cliente, link, paradas[4], cobrado=True)
 
     assert r.status_code == 409
-    assert _eventos(engine) == antes
+    assert _eventos(engine) == antes + 1
     with Session(engine) as s:
-        assert s.get_one(Parada, paradas[4]).cobro is Cobro.SIN_DATO  # el cobro no se pisa
+        parada = s.get_one(Parada, paradas[4])
+        assert (parada.estado, parada.cobro) == (EstadoParada.ENTREGADA, Cobro.SIN_DATO)
+        assert parada.eventos[-1].datos["accion"] == "ENTREGADA"
 
 
 def test_una_clave_ya_usada_en_otra_parada_es_un_conflicto(

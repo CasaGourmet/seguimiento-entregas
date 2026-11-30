@@ -15,6 +15,7 @@ from seguimiento.dominio.entidades import (
     OrigenEvento,
 )
 from seguimiento.dominio.eventos import (
+    DeshacerEnConflicto,
     DeshacerNoPermitido,
     Evento,
     crear_evento,
@@ -227,11 +228,11 @@ class Recorrido:
             raise DeshacerNoPermitido("Solo se deshace un Entregado o No entregado del repartidor")
         despues = {e.origen for e in self.eventos[posicion + 1 :]} - {OrigenEvento.AUTOMATICO}
         if despues - {OrigenEvento.REPARTIDOR}:
-            raise DeshacerNoPermitido(
+            raise DeshacerEnConflicto(
                 "La oficina ya cambió la ruta: ya no se puede deshacer desde el celular"
             )
         if despues:
-            raise DeshacerNoPermitido("Solo se puede deshacer la última acción")
+            raise DeshacerEnConflicto("Solo se puede deshacer la última acción")
         return self.cambiar(
             parada_id,
             EstadoParada.EN_CAMINO,
@@ -250,7 +251,11 @@ class Recorrido:
     def _orden_ultima_cerrada(self) -> int | None:
         """Orden de la parada cerrada cuyo cierre fue el más reciente (k de RN-12)."""
         for evento in reversed(self.eventos):
-            if self.estado(evento.parada_id) in _CERRADAS and evento.estado_nuevo in _CERRADAS:
+            if (
+                evento.estado_anterior is not evento.estado_nuevo
+                and evento.estado_nuevo in _CERRADAS
+                and self.estado(evento.parada_id) in _CERRADAS
+            ):
                 return self.paradas[evento.parada_id]
         return None
 

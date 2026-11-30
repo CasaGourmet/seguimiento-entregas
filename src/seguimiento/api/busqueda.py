@@ -23,6 +23,10 @@ from seguimiento.api.acceso import (
     _pagina,
     _sesion_de,
 )
+from seguimiento.dominio.busqueda import TEXTO_MOTIVO
+from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
+from seguimiento.dominio.maquina_estados import TRANSICIONES
+from seguimiento.dominio.tablero import TEXTO_ESTADO
 from seguimiento.infra.servicio_busqueda import ConsultaCorta, Resultado, buscar, detalle
 
 router = APIRouter(prefix="/api/panel/busqueda", tags=["busqueda"])
@@ -75,6 +79,16 @@ def get_detalle(parada_id: int, sesion: SesionDep, response: Response) -> dict[s
     response.headers["Cache-Control"] = "no-store"
     return {
         **_resultado(d.resultado),
+        "correcciones": [
+            {"valor": destino.value, "texto": TEXTO_ESTADO[destino]}
+            for (desde, destino), origenes in TRANSICIONES.items()
+            if desde is d.resultado.estado
+            and desde is not EstadoParada.PROGRAMADA  # la salida se confirma en el tablero
+            and OrigenEvento.PANEL in origenes
+            and destino
+            in (EstadoParada.EN_CAMINO, EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
+        ],
+        "motivos_no_entrega": {motivo.value: texto for motivo, texto in TEXTO_MOTIVO.items()},
         "telefono": d.telefono,
         "direccion": d.direccion,
         "comentario": d.comentario,
@@ -163,6 +177,7 @@ function error(texto) {
 async function buscar() {
   const q = $('q').value.trim();
   const numero = ++ultima;
+  ++detalleEnCurso;
   error();
   if (q.length < 3) {
     $('resultados').hidden = true;
@@ -219,7 +234,9 @@ function dibujarResultados(d) {
   });
   $('resultados').hidden = false;
 }
-async function verDetalle(id, fila) {
+let detalleEnCurso = 0;
+async function verDetalle(id, fila = null) {
+  const solicitud = ++detalleEnCurso;
   error();
   try {
     const r = await fetch(`/api/panel/busqueda/paradas/${id}`,
@@ -227,12 +244,106 @@ async function verDetalle(id, fila) {
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error();
     const d = await r.json();
+    if (solicitud !== detalleEnCurso) return;
     document.querySelectorAll('#resultados tr.sel').forEach((x) => x.classList.remove('sel'));
-    fila.classList.add('sel');
+    if (fila) {
+      fila.classList.add('sel');
+      fila.cells[4].textContent = d.estado_texto;
+      fila.cells[4].className = 'e-' + d.estado;
+      fila.cells[6].textContent = d.ultimo_evento || '—';
+    }
     dibujarDetalle(d);
   } catch (e) {
     error('No se pudo abrir el detalle. Probá de nuevo.');
   }
+}
+function dibujarCorreccion(d) {
+  let caja = $('d-correccion');
+  if (!caja) {
+    caja = el('div');
+    caja.id = 'd-correccion';
+    $('d-datos').after(caja);
+  }
+  caja.replaceChildren();
+  if (!d.correcciones.length) return;
+
+  function opciones(etiqueta, pares) {
+    const label = el('label', etiqueta);
+    const select = el('select');
+    const inicial = el('option', 'Elegí una opción');
+    inicial.value = '';
+    select.appendChild(inicial);
+    for (const [valor, texto] of pares) {
+      const opcion = el('option', texto);
+      opcion.value = valor;
+      select.appendChild(opcion);
+    }
+    label.appendChild(select);
+    return [label, select];
+  }
+  const [etiquetaEstado, estado] = opciones(
+    'Corregir estado', d.correcciones.map(({ valor, texto }) => [valor, texto]),
+  );
+  const [etiquetaMotivo, motivo] = opciones('Motivo', Object.entries(d.motivos_no_entrega));
+  const etiquetaNota = el('label', 'Nota para el motivo Otro');
+  const nota = el('textarea');
+  nota.maxLength = 1000;
+  etiquetaNota.appendChild(nota);
+  const guardar = el('button', 'Confirmar corrección');
+  guardar.type = 'button';
+  const aviso = el('p');
+  aviso.setAttribute('role', 'status');
+  caja.append(etiquetaEstado, etiquetaMotivo, etiquetaNota, guardar, aviso);
+  let enviando = false;
+
+  function habilitar() {
+    const noEntregada = estado.value === 'NO_ENTREGADA';
+    etiquetaMotivo.hidden = !noEntregada;
+    etiquetaNota.hidden = !noEntregada || motivo.value !== 'OTRO';
+    guardar.disabled = enviando || !estado.value || (noEntregada && !motivo.value)
+      || (!etiquetaNota.hidden && !nota.value.trim());
+  }
+  estado.addEventListener('change', habilitar);
+  motivo.addEventListener('change', habilitar);
+  nota.addEventListener('input', habilitar);
+  habilitar();
+
+  guardar.addEventListener('click', async () => {
+    if (!window.confirm('¿Confirmás la corrección del estado de esta parada?')) return;
+    const cuerpo = { estado: estado.value, origen: 'PANEL', estado_esperado: d.estado };
+    if (estado.value === 'NO_ENTREGADA') {
+      cuerpo.motivo = motivo.value;
+      if (motivo.value === 'OTRO') cuerpo.nota = nota.value.trim();
+    }
+    enviando = true;
+    habilitar();
+    const solicitud = detalleEnCurso;
+    try {
+      const r = await fetch(`/api/panel/paradas/${d.parada_id}/estado`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify(cuerpo),
+      });
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (r.status === 409) {
+        if (solicitud === detalleEnCurso) {
+          await verDetalle(d.parada_id, document.querySelector('#resultados tr.sel'));
+          error('El estado cambió. Revisá el detalle actualizado.');
+        }
+        return;
+      }
+      if (!r.ok) throw new Error();
+      window.dispatchEvent(new Event('alertas-actualizadas'));
+      if (solicitud === detalleEnCurso) {
+        await verDetalle(d.parada_id, document.querySelector('#resultados tr.sel'));
+      }
+    } catch {
+      aviso.textContent = 'No se pudo corregir el estado. Volvé a intentar.';
+    } finally {
+      enviando = false;
+      habilitar();
+    }
+  });
 }
 function dibujarDetalle(d) {
   $('d-titulo').textContent = `${d.comprobante} · ${d.cliente || 'sin nombre'}`;
@@ -273,6 +384,7 @@ function dibujarDetalle(d) {
     f.appendChild(td);
     cuerpo.appendChild(f);
   }
+  dibujarCorreccion(d);
   $('detalle').hidden = false;
   $('detalle').scrollIntoView({ block: 'nearest' });
 }
@@ -285,6 +397,8 @@ $('q').addEventListener('input', () => {
   clearTimeout(temporizador);
   temporizador = setTimeout(buscar, 400);
 });
+const paradaInicial = new URLSearchParams(location.search).get('parada');
+if (/^[1-9][0-9]*$/.test(paradaInicial || '')) verDetalle(paradaInicial);
 </script>"""
 
 
@@ -297,4 +411,5 @@ def pantalla(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Resp
         "Buscar un pedido - Casa Gourmet",
         _PAGINA,
         extra_head=f'<meta name="csrf-token" content="{escape(encontrada[1].csrf)}">',
+        panel=True,
     )

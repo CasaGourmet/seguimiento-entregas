@@ -10,6 +10,8 @@ entregas desde el celular y el cliente ve el estado de su pedido. Los requisitos
 
 **Si lo que buscás es qué hacer cuando el sistema falla durante el reparto**, andá a
 [docs/instructivo-contingencia.md](docs/instructivo-contingencia.md) (una página, para Administración).
+La guía para el responsable (qué hacer si el sitio estuvo caído y cómo ponerlo al día) está en
+[docs/contingencia-sitio.md](docs/contingencia-sitio.md).
 
 ## Índice
 

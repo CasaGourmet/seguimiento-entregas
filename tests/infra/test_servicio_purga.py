@@ -245,8 +245,8 @@ def test_el_dia_se_cuenta_en_hora_argentina(sesion: Session) -> None:
     parada = _parada(sesion, _pedido(sesion, 1), 61)
     sesion.commit()
 
-    # 01:00 UTC del 01/12 = 22:00 ART del 30/11: para Argentina la ruta de hace 61 días
-    # (02/10 según el 01/12) todavía tiene 60 y se conserva.
+    # La ruta es del 01/10 (61 días antes del 01/12). A las 01:00 UTC del 01/12 en Argentina
+    # son las 22:00 del 30/11: el corte es el 01/10 y la ruta tiene 60 días, así que se conserva.
     purgar(sesion, datetime(2026, 12, 1, 1, 0, tzinfo=UTC))
     sesion.commit()
     sesion.refresh(parada)
@@ -286,3 +286,29 @@ def test_no_borra_filas_solo_datos(sesion: Session) -> None:
         sesion.scalar(select(func.count()).select_from(t)) for t in (Pedido, Parada, Ruta, Evento)
     ]
     assert despues == antes
+
+
+def test_borde_de_la_fecha_de_alta_en_pedido_sin_paradas(sesion: Session) -> None:
+    """Corte 02/10/2026 00:00 ART: dado de alta un segundo antes se purga; justo en el corte, no.
+
+    Hay además un pedido con parada vieja, para que las subconsultas tengan filas y se vea que
+    cada pedido se evalúa por sus propias paradas.
+    """
+    _parada(sesion, _pedido(sesion, 9), 90)
+    antes = _pedido(sesion, 1)
+    justo = _pedido(sesion, 2)
+    corte = datetime(2026, 10, 2, 3, 0, tzinfo=UTC)  # 00:00 ART del 02/10
+    for pedido, alta in ((antes, corte - timedelta(seconds=1)), (justo, corte)):
+        sesion.execute(
+            text("UPDATE pedido SET creado_en = :f WHERE id = :i"), {"f": alta, "i": pedido.id}
+        )
+    sesion.commit()
+
+    resultado = purgar(sesion, AHORA)
+    sesion.commit()
+    sesion.refresh(antes)
+    sesion.refresh(justo)
+
+    assert resultado.pedidos == 2  # el de la parada vieja y el dado de alta antes del corte
+    assert (antes.nombre, antes.telefono) == (None, None)
+    assert (justo.nombre, justo.telefono) == ("Cliente Ficticio 2", "1100000002")

@@ -294,6 +294,7 @@ def test_el_detalle_trae_los_datos_de_la_parada(cliente: TestClient, engine: Eng
     d = cliente.get(f"/api/panel/busqueda/paradas/{parada}").json()
     assert d["cliente"] == "Particular Detalle Ficticio" and d["telefono"] == "1100000009"
     assert d["direccion"] == "Calle Ficticia 123 - Ciudad Ficticia"
+    assert d["pago"] == "Sin dato"
     assert d["ruta"].startswith("Repartidor Ficticio") and d["fecha"] == "19/11/2026"
     (alta,) = d["historial"]  # el alta de la parada es su primer evento
     assert (alta["anterior"], alta["nuevo"]) == (None, "Programada")

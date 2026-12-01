@@ -8,6 +8,7 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session, aliased
 
 from seguimiento.dominio.busqueda import TEXTO_MOTIVO
+from seguimiento.dominio.cobros import texto_edicion
 from seguimiento.dominio.entidades import EstadoParada, OrigenEvento, ResolucionPedido
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.tiempo import formatear_art
@@ -16,6 +17,7 @@ from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
 CONFLICTO = "CONFLICTO"
 REVISION = "REVISION_CONFLICTO"
 RESOLUCION = "RESOLUCION_NO_ENTREGA"
+EDICION_COBRO = "EDICION_COBRO"  # HU-17: la oficina corrigió el cobro de una entrega
 TIPO_ALERTA = "tipo_alerta"
 
 TEXTO_ACCION = {
@@ -140,7 +142,7 @@ def conflicto_previo(sesion: Session, parada_id: int, id_accion: UUID | None) ->
     )
 
 
-def _evento_neutro(
+def evento_neutro(
     sesion: Session,
     parada: Parada,
     recibido_en: datetime,
@@ -179,7 +181,7 @@ def registrar_conflicto(
     if id_accion is None or conflicto_previo(sesion, parada_id, id_accion):
         return
     parada = sesion.get_one(Parada, parada_id, populate_existing=True)
-    _evento_neutro(
+    evento_neutro(
         sesion,
         parada,
         recibido_en,
@@ -219,7 +221,7 @@ def resolver_no_entrega(
     }
     if fecha_prevista is not None:
         datos["fecha_prevista"] = fecha_prevista.isoformat()
-    _evento_neutro(sesion, parada, ahora, datos, usuario_id=usuario_id)
+    evento_neutro(sesion, parada, ahora, datos, usuario_id=usuario_id)
 
 
 def revisar_conflicto(sesion: Session, evento_id: int, usuario_id: int, ahora: datetime) -> None:
@@ -228,7 +230,7 @@ def revisar_conflicto(sesion: Session, evento_id: int, usuario_id: int, ahora: d
         raise LookupError("No se encontró el conflicto")
     if sesion.scalar(select(_marcada(evento.id, parada.id, REVISION))):
         return
-    _evento_neutro(
+    evento_neutro(
         sesion,
         parada,
         ahora,
@@ -243,6 +245,8 @@ def detalle_alerta(datos: dict[str, Any]) -> str | None:
         return f"Conflicto de sincronización: {TEXTO_ACCION[datos['accion']]}"
     if tipo == REVISION:
         return "Conflicto revisado"
+    if tipo == EDICION_COBRO:
+        return texto_edicion(str(datos.get("cobro_anterior")), str(datos.get("cobro_nuevo")))
     if tipo == RESOLUCION:
         if datos["resolucion"] == ResolucionPedido.DEVUELTO.value:
             return "No entrega resuelta: Vuelve"

@@ -182,6 +182,7 @@ def portada(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Respo
 <p>Hola, {escape(usuario.username)}.</p>
 <p><a href="/tablero">Tablero del día</a></p>
 <p><a href="/buscar">Buscar un pedido</a></p>
+<p><a href="/cobros">Cobros en efectivo</a></p>
 <p><a href="/importar">Importar hoja de ruta</a></p>
 <form method="post" action="/logout">
 <input type="hidden" name="csrf" value="{escape(fila.csrf)}">

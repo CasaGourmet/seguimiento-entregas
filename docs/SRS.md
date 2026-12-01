@@ -743,6 +743,10 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
+  - **Detalle (HU-17):** el resumen está en `/cobros`, con selector de fecha (por defecto, hoy). Solo las paradas ENTREGADA cuentan en Sí / No / Sin dato; las que siguen abiertas o no se entregaron se muestran aparte («Sin entregar»), porque su cobro todavía no es un dato de lo que rinde el repartidor. Solo se edita el cobro de una entrega en EFECTIVO ya entregada, a Sí, No o Sin dato. Cada cambio real guarda un evento con el mismo estado antes y después, el usuario y los valores anterior y nuevo; repetir el mismo valor no guarda nada. Si el cobro cambió desde que se abrió la pantalla, se avisa y no se pisa.
+
+<!-- end list -->
+
   - CA: cambiar Sin dato a Sí queda en el historial.
 
 ### 12.8 Tareas automáticas y datos

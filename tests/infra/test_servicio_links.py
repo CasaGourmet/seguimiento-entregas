@@ -101,3 +101,17 @@ def test_token_inexistente_vencido_y_revocado_dan_lo_mismo(sesion: Session, ruta
     link.revocado_en = AHORA
     sesion.commit()
     assert buscar_ruta_por_token(sesion, token, AHORA) is None
+
+
+def test_el_link_del_repartidor_del_dia_anterior_ya_no_esta_disponible(
+    sesion: Session, ruta_id: int
+) -> None:
+    """TT-07 / RF-35: vence a las 23:59:59 ART de la ruta; un segundo después, "no disponible"."""
+    token = crear_link_repartidor(sesion, ruta_id, AHORA).link.token
+    sesion.commit()
+
+    ultimo_segundo = datetime(2026, 11, 25, 2, 59, 59, tzinfo=UTC)  # 23:59:59 ART del 24/11
+    assert buscar_ruta_por_token(sesion, token, ultimo_segundo) is not None
+    assert buscar_ruta_por_token(sesion, token, ultimo_segundo + timedelta(seconds=1)) is None
+    # La corrida de la purga (02:45 ART del día siguiente) ya lo encuentra vencido.
+    assert buscar_ruta_por_token(sesion, token, datetime(2026, 11, 25, 5, 45, tzinfo=UTC)) is None

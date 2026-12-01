@@ -1,6 +1,7 @@
 """HU-06 (RNF-17, RNF-18): tope de peticiones por IP y token fuera de los logs."""
 
 import logging
+import sys
 
 import pytest
 
@@ -93,3 +94,19 @@ def test_el_filtro_no_toca_otras_rutas() -> None:
     )  # fmt: skip
     FiltroTokens().filter(registro)
     assert "/api/paradas/12/historial" in registro.getMessage()
+
+
+def test_el_filtro_deja_solo_el_tipo_de_un_error_con_datos_de_clientes() -> None:
+    """RNF-25: el mensaje de un error de base trae los valores de la fila (datos ficticios)."""
+    try:
+        raise ValueError("duplicate key (nombre)=(Cliente Ficticio Secreto) telefono 1155550001")
+    except ValueError:
+        registro = logging.LogRecord(
+            "uvicorn.error", logging.ERROR, "", 0, "Exception in ASGI application", (),
+            sys.exc_info(),
+        )  # fmt: skip
+    assert FiltroTokens().filter(registro) is True
+    texto = logging.Formatter("%(message)s").format(registro)
+    assert "Cliente Ficticio Secreto" not in texto
+    assert "1155550001" not in texto
+    assert "ValueError" in texto

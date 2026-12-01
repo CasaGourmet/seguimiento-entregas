@@ -1,3 +1,4 @@
+import os
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Response, status
@@ -10,6 +11,7 @@ from seguimiento.api.alertas import router as alertas
 from seguimiento.api.avisos import router as avisos
 from seguimiento.api.busqueda import pagina as busqueda_pagina
 from seguimiento.api.busqueda import router as busqueda
+from seguimiento.api.cabeceras import cabeceras_de_seguridad, error_interno
 from seguimiento.api.cobros import pagina as cobros_pagina
 from seguimiento.api.cobros import router as cobros
 from seguimiento.api.importacion import pagina as importacion_pagina
@@ -27,7 +29,18 @@ from seguimiento.api.vista_repartidor import datos as repartidor_datos
 from seguimiento.api.vista_repartidor import pantalla as repartidor_pantalla
 from seguimiento.infra.db import base_disponible
 
-app = FastAPI(title="Seguimiento de entregas - Casa Gourmet", version="0.1.0")
+# TT-08: sin /docs, /redoc ni /openapi.json salvo que se pida (solo local). Se lee del entorno
+# acá porque la app se arma al importar el módulo, antes de que haya configuración completa.
+_DOCS = os.environ.get("DOCS_ABIERTAS", "").strip().lower() in ("1", "true", "yes", "si")
+app = FastAPI(
+    title="Seguimiento de entregas - Casa Gourmet",
+    version="0.1.0",
+    docs_url="/docs" if _DOCS else None,
+    redoc_url="/redoc" if _DOCS else None,
+    openapi_url="/openapi.json" if _DOCS else None,
+)
+app.middleware("http")(cabeceras_de_seguridad)
+app.add_exception_handler(Exception, error_interno)
 app.include_router(acceso)
 # Toda la API del panel exige sesión (RF-01). La del repartidor entra por su link, sin sesión.
 app.include_router(paradas, dependencies=[Depends(exigir_sesion_api)])

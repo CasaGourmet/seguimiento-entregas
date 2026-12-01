@@ -88,12 +88,49 @@ def test_login_incorrecto_no_dice_cual_fallo(cliente: TestClient) -> None:
         assert "set-cookie" not in r.headers or "sesion=" not in r.headers["set-cookie"]
 
 
+def _aviso_de_error(r) -> str:  # type: ignore[no-untyped-def]
+    return re.search(r'<p class="error"[^>]*>(.*?)</p>', r.text).group(1)  # type: ignore[union-attr]
+
+
 def test_sexto_intento_bloqueado_aunque_la_clave_sea_correcta(cliente: TestClient) -> None:
     for _ in range(5):
         assert _entrar(cliente, clave="otra-clave-larga").status_code == 401
     r = _entrar(cliente)
-    assert r.status_code == 429
+    assert r.status_code == 401
+    assert "sesion=" not in r.headers.get("set-cookie", "")
     assert "15 minutos" in r.text
+
+
+def test_el_bloqueo_no_delata_si_el_usuario_existe(cliente: TestClient) -> None:
+    """TT-08: un usuario bloqueado responde igual que uno inexistente."""
+    for _ in range(5):
+        _entrar(cliente, clave="otra-clave-larga")
+    bloqueado = _entrar(cliente)
+    no_existe = _entrar(cliente, usuario="fantasma")
+    assert bloqueado.status_code == no_existe.status_code == 401
+    assert _aviso_de_error(bloqueado) == _aviso_de_error(no_existe)
+
+
+def test_el_login_tiene_tope_por_ip(cliente: TestClient) -> None:
+    for _ in range(10):
+        assert _entrar(cliente, usuario="fantasma").status_code == 401
+    r = _entrar(cliente)
+    assert r.status_code == 429
+    assert r.headers["retry-after"] == "60"
+
+
+def test_las_sesiones_vencidas_no_se_acumulan(
+    cliente: TestClient, engine: Engine, hora: dict[str, datetime]
+) -> None:
+    from sqlalchemy import func, select
+
+    from seguimiento.infra.modelos import SesionPanel
+
+    assert _entrar(cliente).status_code == 303
+    hora["ahora"] = T0 + timedelta(hours=13)  # la primera ya venció y nadie la volvió a usar
+    assert _entrar(cliente).status_code == 303
+    with Session(engine) as s:
+        assert s.scalar(select(func.count()).select_from(SesionPanel)) == 1
 
 
 def test_pasados_15_minutos_vuelve_a_entrar(cliente: TestClient, hora: dict[str, datetime]) -> None:

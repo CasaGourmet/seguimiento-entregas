@@ -13,8 +13,8 @@ Imprimí la hoja de ruta de cada repartidor (el Excel de siempre). Es el respald
 ## 1. El sitio no abre o no carga
 1. Probá abrirlo desde otro celular o con otros datos (a veces es solo el wifi).
 2. Si sigue sin andar, avisá al responsable del sistema por WhatsApp: **hora, qué estabas haciendo y, si podés, una captura de pantalla**.
-3. Mientras tanto: los repartidores siguen con la **hoja impresa**, y a los clientes se les avisa por WhatsApp
-   como se hacía antes. Nadie espera a que vuelva el sitio.
+3. Mientras tanto: los repartidores siguen con la **hoja impresa** y **anotan en ella cada parada** (✔ entregado, ✘ no entregado con el motivo,
+   y si fue en efectivo, si cobró). A los clientes se les avisa por WhatsApp como se hacía antes. Nadie espera a que vuelva el sitio.
 4. No cargues nada a mano para "compensar": lo resuelve el responsable cuando vuelva.
 
 ## 2. Un repartidor no puede abrir su link
@@ -32,8 +32,14 @@ Imprimí la hoja de ruta de cada repartidor (el Excel de siempre). Es el respald
 4. Si la ruta ya había salido, avisá igual: antes de reemplazarla el sistema pide confirmación y lo decide el responsable.
 
 ## 4. Cuando el sitio vuelve
-Avisá al responsable del sistema. **[DOC-03: pendiente de definir]** Qué hacer con lo que se marcó en papel mientras el sitio
-estaba caído, y quién avisa a los clientes. Hasta que se defina, no se carga nada a mano: avisá al responsable.
+1. Avisá al responsable del sistema y mandale una **foto de la hoja impresa de cada repartidor**, con lo anotado a mano
+   (✔ entregado, ✘ no entregado con el motivo y, en efectivo, si cobró).
+2. El responsable pasa al sistema lo que está en papel. **Vos no cargues nada**: así no se duplica ni se pisa.
+3. **A los clientes que ya recibieron su pedido no se les avisa nada tarde.** Si un pedido no se entregó, avisale al cliente
+   por WhatsApp como siempre; el responsable lo deja como "no entregado".
+4. Cuando el responsable te diga **"el día está al día"**, guardá las hojas con la fecha. Hasta entonces, la hoja manda.
+
+Detalle para el responsable: `docs/contingencia-sitio.md`.
 
 ---
 *Si algo de esta hoja no se entiende, avisá igual: la hoja se mejora.*

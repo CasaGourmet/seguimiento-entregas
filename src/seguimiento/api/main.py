@@ -10,6 +10,8 @@ from seguimiento.api.alertas import router as alertas
 from seguimiento.api.avisos import router as avisos
 from seguimiento.api.busqueda import pagina as busqueda_pagina
 from seguimiento.api.busqueda import router as busqueda
+from seguimiento.api.cobros import pagina as cobros_pagina
+from seguimiento.api.cobros import router as cobros
 from seguimiento.api.importacion import pagina as importacion_pagina
 from seguimiento.api.importacion import router as importacion
 from seguimiento.api.links import panel as links_panel
@@ -40,6 +42,8 @@ app.include_router(busqueda, dependencies=[Depends(exigir_sesion_api)])  # HU-15
 app.include_router(busqueda_pagina)  # /buscar: sin sesión redirige al login
 app.include_router(alertas, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(alertas_pagina)
+app.include_router(cobros, dependencies=[Depends(exigir_sesion_api)])  # HU-17
+app.include_router(cobros_pagina)  # /cobros: sin sesión redirige al login
 app.include_router(links_repartidor)
 app.include_router(repartidor_datos)  # HU-08: la ruta del repartidor, por su link
 app.include_router(repartidor_acciones)  # HU-09: entregas que registra el repartidor

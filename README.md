@@ -147,5 +147,5 @@ Dependabot propone actualizaciones cada semana.
 
 ## Pendiente (otras tarjetas)
 
-- Cómo desplegar, crear usuarios y restaurar un backup (RNF-29): se completa cuando se elija
-  el hosting y exista el login (HU-01).
+- Cómo desplegar y crear usuarios (RNF-29): falta completar el paso a paso de despliegue.
+  Backup, restauración paso a paso y monitor: ver `backup/LEEME.md` (TT-09).

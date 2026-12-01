@@ -90,6 +90,22 @@ uvicorn seguimiento.api.main:app --reload
 | Deshacer todas las migraciones | `alembic downgrade base` |
 | Revisar vulnerabilidades | `pip-audit --no-deps --disable-pip -r requirements.txt -r requirements-dev.txt` |
 
+## Purga de datos a los 60 días (TT-07)
+
+Una tarea diaria borra dirección, comentario y nota de no entrega de las paradas de rutas de hace
+61 días o más, y nombre y teléfono de los pedidos cuya parada más nueva también cumplió 61 días
+(RN-18). No borra filas, ni eventos, ni comprobante, pagos o cobros.
+
+```bash
+python -m seguimiento.tareas purgar --simular   # cuenta qué borraría y no toca nada
+python -m seguimiento.tareas purgar             # purga de verdad (una sola transacción)
+```
+
+En Railway va como servicio cron con la misma imagen de la app, a las **05:45 UTC (02:45 ART)**,
+antes del backup de las 03:00. Comando del servicio: `python -m seguimiento.tareas purgar`, con
+la variable `DATABASE_URL` del proyecto. Si falla sale con error y el servicio queda en rojo. El
+log dice solo cantidades. Primera vez en producción: correr antes con `--simular`.
+
 ## Usuarios del panel (HU-01)
 
 Los usuarios se gestionan por comando; la contraseña se pide por teclado (mínimo 10 caracteres):

@@ -27,6 +27,7 @@
 | 0.4 | 26/11/2026 | HU-02b: el importador acepta las variantes reales de la hoja de ruta (19 a 26/11). Se ignoran con aviso las solapas que no son una ruta (RN-01); título flexible, con salida y cantidad de entregas opcionales (RN-02); "Dirección" vale como "Dirección para entrega" (RN-03); Orden 0 permitido para un viaje previo y las filas sin comprobante se saltean con advertencia (RN-04 a RN-06). |
 | 0.5 | 26/11/2026 | HU-04: al registrar la salida, la primera parada abierta es la de menor orden guardado (CU-05, RN-12, RF-12). Se documentan los eventos de salida manual y automática, y la nota de no entrega pasa a ser un campo purgable de la parada (RF-13, RN-18). |
 | 0.6 | 27/11/2026 | HU-05: se define cómo se reimporta una ruta (CU-03, RF-08, RF-09). Los cambios de datos de una parada que sigue en la hoja quedan como un evento sin cambio de estado (origen IMPORTACION, con los nombres de los campos y sin datos personales). Una parada nueva en una ruta que ya salió nace EN_CAMINO (§10.2). Si la ruta ya salió y hay cambios, se pide una confirmación adicional; el mismo archivo no pide nada. Las paradas quitadas se corren al final del orden si otra fila usa su número. |
+| 0.7 | 01/12/2026 | TT-07: la purga corre a las 02:45 ART (antes del backup de las 03:00). El día 60 se conserva y se purga desde el 61. Los links no necesitan tarea: vencen solos en cada acceso (RN-15). Los datos purgados siguen cifrados en los backups hasta 7 días más (RN-18). |
 
 ## 1. Introducción
 
@@ -406,7 +407,8 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-20 Purgar datos personales / CU-21 Vencer links
 
-  - **FP:** una tarea diaria (03:00 ART) aplica RN-18 (purga) y marca como vencidos los links según RN-15.
+  - **FP:** una tarea diaria (02:45 ART, antes del backup de las 03:00) aplica RN-18 (purga) con el comando `python -m seguimiento.tareas purgar`. Los links no se marcan: el del repartidor deja de servir a las 23:59:59 ART de la fecha de la ruta y el de seguimiento a los 3 días del estado final (o se reactiva si la parada se reabre), calculado en cada acceso (RN-15), y responde "no disponible" (CU-18 FA-1).
+  - **FA-1:** si un día la tarea no corre, la siguiente corrida purga también lo atrasado.
 
 ## 10. Modelo de estados
 
@@ -472,7 +474,7 @@ Cada cambio de estado genera un **Evento** inmutable (§16). El estado de una pa
 | **RN-15** | **Links.** Token aleatorio de al menos 128 bits, en base64url. **Repartidor:** vence a las 23:59:59 ART de la fecha de la ruta, o antes si se regenera. **Seguimiento:** se crea al enviar el primer aviso y vence 3 días después de que la parada llegue a ENTREGADA, NO_ENTREGADA o QUITADA; si la parada vuelve a abrirse, el vencimiento se anula. Un link vencido o revocado responde como "no disponible" (CU-18 FA-1). |
 | **RN-16** | **Texto del aviso** (aprobado por Alejo el 19/11/2026): ¡Hola {nombre}\\\! Tu pedido de Casa Gourmet ya salió ð Llega hoy {franja}. Podés seguirlo acá: {link}. {nombre} = razón social sin el prefijo "Particular ". {franja} = "entre las HH:MM y las HH:MM" o "durante el día". |
 | **RN-17** | **Texto para el repartidor:** Hola {repartidor}, esta es tu ruta de hoy ({N} entregas): {link}. Tocá Entregado o No pude en cada parada. Si te quedás sin señal, igual funciona. |
-| **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran la dirección, el comentario y la nota de no entrega de la parada. Si el pedido no tiene paradas más nuevas, también se borran su nombre y teléfono. Se conservan comprobante, localidad, fechas, horas, estados, eventos (sin datos personales), forma de pago y cobro. |
+| **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran la dirección, el comentario y la nota de no entrega de la parada. Si el pedido no tiene paradas más nuevas, también se borran su nombre y teléfono. Se conservan comprobante, localidad, fechas, horas, estados, eventos (sin datos personales), forma de pago y cobro. **Borde:** una ruta de hace 60 días se conserva; desde los 61 se purga (igual que la búsqueda de "últimos 60 días"). El día se cuenta en hora de Argentina. El nombre y teléfono del pedido se borran cuando su parada más nueva también cumplió 61 días (un pedido sin paradas, por su fecha de alta). El nombre del repartidor no es dato del cliente y se conserva. Lo borrado sigue cifrado en los backups hasta 7 días más. |
 | **RN-19** | **Hora oficial.** Todas las fechas y horas se guardan en UTC y se muestran en ART, en formato 24 h y dd/mm/aaaa. |
 | **RN-20** | **Hora de un evento del repartidor.** Se usa la hora del celular (ocurrido_en) si cae entre las 00:00 ART del día de la ruta y la hora de recepción en el servidor; si no, se usa la hora de recepción. Las dos se guardan. |
 

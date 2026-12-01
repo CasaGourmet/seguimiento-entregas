@@ -28,6 +28,7 @@
 | 0.5 | 26/11/2026 | HU-04: al registrar la salida, la primera parada abierta es la de menor orden guardado (CU-05, RN-12, RF-12). Se documentan los eventos de salida manual y automática, y la nota de no entrega pasa a ser un campo purgable de la parada (RF-13, RN-18). |
 | 0.6 | 27/11/2026 | HU-05: se define cómo se reimporta una ruta (CU-03, RF-08, RF-09). Los cambios de datos de una parada que sigue en la hoja quedan como un evento sin cambio de estado (origen IMPORTACION, con los nombres de los campos y sin datos personales). Una parada nueva en una ruta que ya salió nace EN_CAMINO (§10.2). Si la ruta ya salió y hay cambios, se pide una confirmación adicional; el mismo archivo no pide nada. Las paradas quitadas se corren al final del orden si otra fila usa su número. |
 | 0.7 | 01/12/2026 | TT-07: la purga corre a las 02:45 ART (antes del backup de las 03:00). El día 60 se conserva y se purga desde el 61. Los links no necesitan tarea: vencen solos en cada acceso (RN-15). Los datos purgados siguen cifrados en los backups hasta 7 días más (RN-18). |
+| 0.8 | 01/12/2026 | TT-08: el login responde igual con clave mala, usuario inexistente y usuario bloqueado, y tiene tope de 10 intentos por minuto por IP (RF-03). La app redirige http a https y manda HSTS cuando hay un proxy propio (RNF-15); toda respuesta lleva cabeceras de seguridad y `noindex` (RNF-19); `/docs`, `/redoc` y `/openapi.json` están cerrados; los logs no incluyen el detalle de las excepciones (RNF-25). |
 
 ## 1. Introducción
 
@@ -500,7 +501,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - **RF-03 — M — Bloqueo por intentos:** 5 intentos fallidos seguidos para un usuario lo bloquean 15 minutos.
+  - **RF-03 — M — Bloqueo por intentos:** 5 intentos fallidos seguidos para un usuario lo bloquean 15 minutos. La pantalla responde lo mismo con clave mala, usuario inexistente o usuario bloqueado (no revela qué usuarios existen) y, además, cada IP tiene un tope de 10 intentos por minuto.
 
 <!-- end list -->
 
@@ -844,7 +845,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 ### 13.4 Seguridad
 
-  - **RNF-15 — M — Todo por HTTPS**; HTTP redirige a HTTPS.
+  - **RNF-15 — M — Todo por HTTPS**; HTTP redirige a HTTPS (la app lo hace con la dirección pública configurada y manda HSTS; `/health` queda sin redirigir).
   - **RNF-16 — M — Contraseñas con hash Argon2id o bcrypt**; nunca en texto plano ni en los logs.
   - **RNF-17 — M — Tokens de link** según RN-15; no aparecen en los logs del servidor.
   - **RNF-18 — M — Los links públicos tienen límite de peticiones** (60 por minuto por IP) y respuesta idéntica para un token inexistente y uno vencido.
@@ -857,7 +858,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
   - **RNF-22 — M — Datos mínimos:** solo los de la hoja de ruta necesarios para entregar y avisar.
   - **RNF-23 — M — No se guarda el archivo Excel original**, solo los datos extraídos.
   - **RNF-24 — M — Purga a los 60 días** (RN-18).
-  - **RNF-25 — M — Los logs no contienen** nombre, teléfono, dirección ni comentario.
+  - **RNF-25 — M — Los logs no contienen** nombre, teléfono, dirección ni comentario. Los errores no atrapados se registran solo con su tipo, sin el detalle (que puede traer los valores de la fila).
   - **RNF-26 — M — La página del cliente** cumple RN-14.
   - **RNF-27 — M — Las cuentas de hosting y base de datos son de Casa Gourmet**, y los servidores están en una región con proveedor que declare cumplimiento de normas de seguridad (SOC 2 o ISO 27001).
 

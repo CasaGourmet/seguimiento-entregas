@@ -117,7 +117,10 @@ def iniciar_sesion(sesion: Session, username: str, contrasena: str, ahora: datet
         raise CredencialesIncorrectas
     estado = Intentos(usuario.intentos_fallidos, usuario.bloqueado_hasta)
     if bloqueado(estado, ahora):
-        raise UsuarioBloqueado  # no se prueba la clave: se rechaza aunque sea correcta
+        # No se prueba la clave: se rechaza aunque sea correcta. Pero se gasta el mismo tiempo que
+        # en cualquier otro fallo, para que la demora no delate que el usuario existe (TT-08).
+        _clave_correcta(_HASH_FALSO, contrasena)
+        raise UsuarioBloqueado
     if not _clave_correcta(usuario.password_hash, contrasena):
         estado = registrar_fallo(estado, ahora)
         usuario.intentos_fallidos, usuario.bloqueado_hasta = estado.fallidos, estado.bloqueado_hasta
@@ -126,6 +129,8 @@ def iniciar_sesion(sesion: Session, username: str, contrasena: str, ahora: datet
     usuario.intentos_fallidos, usuario.bloqueado_hasta = estado.fallidos, estado.bloqueado_hasta
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     vence_en = ahora + DURACION_SESION
+    # TT-08: las sesiones vencidas que nadie volvió a usar no se acumulan para siempre.
+    sesion.execute(delete(SesionPanel).where(SesionPanel.vence_en < ahora))
     sesion.add(
         SesionPanel(
             token_hash=_hash_token(token),

@@ -77,6 +77,30 @@ def test_clave_o_usuario_incorrectos_dan_el_mismo_error(sesion: Session) -> None
     assert str(mala_clave.value) == str(no_existe.value) == "Usuario o contraseña incorrectos"
 
 
+def test_un_usuario_bloqueado_gasta_el_mismo_tiempo_que_uno_inexistente(
+    sesion: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TT-08 (H-02): sin una verificación de clave, el bloqueo respondería más rápido y delataría
+    que el usuario existe."""
+    from seguimiento.infra import servicio_acceso
+
+    _usuario(sesion)
+    for _ in range(5):
+        with pytest.raises(CredencialesIncorrectas):
+            iniciar_sesion(sesion, "maria", "otra-clave-larga", T0)
+    verificados: list[str] = []
+    original = servicio_acceso._clave_correcta
+
+    def registrar(hash_guardado: str, contrasena: str) -> bool:
+        verificados.append(hash_guardado)
+        return original(hash_guardado, contrasena)
+
+    monkeypatch.setattr(servicio_acceso, "_clave_correcta", registrar)
+    with pytest.raises(UsuarioBloqueado):
+        iniciar_sesion(sesion, "maria", CLAVE, T0)
+    assert verificados == [servicio_acceso._HASH_FALSO]  # se gastó un hash, y no el de ella
+
+
 def test_el_sexto_intento_se_rechaza_aunque_la_clave_sea_correcta(sesion: Session) -> None:
     _usuario(sesion)
     for _ in range(5):

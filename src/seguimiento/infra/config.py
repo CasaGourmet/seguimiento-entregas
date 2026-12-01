@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     # Cuántos proxies propios hay delante (Railway = 1). Sirve para saber la IP real de quien
     # llama (tope de peticiones, RNF-18). Con 0 se ignora X-Forwarded-For.
     proxies_de_confianza: int = 0
+    # TT-08 (RNF-15): con un proxy delante, un pedido que llegó por http se redirige a https.
+    # Solo actúa si BASE_PUBLICA empieza con https:// (si no, no sabe a dónde mandar).
+    forzar_https: bool = True
 
 
 @lru_cache

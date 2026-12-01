@@ -58,3 +58,13 @@ def engine(url_base_vacia: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Eng
         motor.dispose()
         config.get_settings.cache_clear()
         db.get_engine.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _reiniciar_topes_de_peticiones() -> Iterator[None]:
+    """Los topes por IP viven en memoria: que una prueba no le gaste el cupo a la siguiente."""
+    from seguimiento.api.limite import limitador_login, limitador_publico
+
+    limitador_login.reiniciar()
+    limitador_publico.reiniciar()
+    yield

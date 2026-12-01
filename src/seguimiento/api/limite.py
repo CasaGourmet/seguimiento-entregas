@@ -69,16 +69,32 @@ class LimitadorPorIp:
 
 
 limitador_publico = LimitadorPorIp()
+# TT-08: el login también tiene tope por IP (10 por minuto), aparte del bloqueo por usuario (RF-03).
+INTENTOS_DE_LOGIN_POR_MINUTO = 10
+limitador_login = LimitadorPorIp(INTENTOS_DE_LOGIN_POR_MINUTO)
 
 
-def limitar_peticiones(request: Request) -> None:
-    """Dependencia de las rutas públicas: 429 si la IP se pasó del tope."""
-    ip = ip_desde(
+def _ip_de(request: Request) -> str:
+    return ip_desde(
         request.headers.get("x-forwarded-for"),
         request.client.host if request.client else "desconocida",
         saltos_de_confianza=get_settings().proxies_de_confianza,
     )
-    if not limitador_publico.permitir(ip):
+
+
+def limitar_login(request: Request) -> None:
+    """Dependencia de POST /login: 429 si la IP intenta entrar demasiadas veces por minuto."""
+    if not limitador_login.permitir(_ip_de(request)):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Demasiados intentos. Esperá un minuto.",
+            headers={"Retry-After": str(int(VENTANA_SEGUNDOS))},
+        )
+
+
+def limitar_peticiones(request: Request) -> None:
+    """Dependencia de las rutas públicas: 429 si la IP se pasó del tope."""
+    if not limitador_publico.permitir(_ip_de(request)):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Demasiadas peticiones",

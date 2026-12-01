@@ -16,11 +16,13 @@ from fastapi import APIRouter, Cookie, Depends, Form, HTTPException, Request, st
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
+from seguimiento.api.limite import limitar_login
 from seguimiento.dominio.acceso import DURACION_SESION
 from seguimiento.infra.config import get_settings
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import SesionPanel, Usuario
 from seguimiento.infra.servicio_acceso import (
+    MENSAJE_CREDENCIALES,
     CredencialesIncorrectas,
     UsuarioBloqueado,
     cerrar_sesion,
@@ -28,6 +30,9 @@ from seguimiento.infra.servicio_acceso import (
     sesion_activa,
 )
 
+# Mismo aviso para clave mala, usuario inexistente y usuario bloqueado (TT-08): si no, el bloqueo
+# delataría qué usuarios existen.
+AVISO_LOGIN = f"{MENSAJE_CREDENCIALES}. Tras 5 intentos fallidos el usuario se bloquea 15 minutos."
 COOKIE_SESION = "sesion"
 COOKIE_CSRF_LOGIN = "csrf_login"
 METODOS_SEGUROS = {"GET", "HEAD", "OPTIONS"}
@@ -137,7 +142,7 @@ def get_login() -> HTMLResponse:
     return _formulario_login(secrets.token_urlsafe(32))
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(limitar_login)])
 def post_login(
     sesion: SesionDep,
     ahora: RelojDep,
@@ -151,11 +156,9 @@ def post_login(
     nuevo_csrf = secrets.token_urlsafe(32)
     try:
         nueva = iniciar_sesion(sesion, usuario, clave, ahora)
-    except CredencialesIncorrectas as error:
+    except (CredencialesIncorrectas, UsuarioBloqueado):
         sesion.commit()  # deja anotado el fallo (RF-03)
-        return _formulario_login(nuevo_csrf, str(error), status.HTTP_401_UNAUTHORIZED)
-    except UsuarioBloqueado as error:
-        return _formulario_login(nuevo_csrf, str(error), status.HTTP_429_TOO_MANY_REQUESTS)
+        return _formulario_login(nuevo_csrf, AVISO_LOGIN, status.HTTP_401_UNAUTHORIZED)
     sesion.commit()
     respuesta = RedirectResponse("/", status.HTTP_303_SEE_OTHER)
     respuesta.set_cookie(

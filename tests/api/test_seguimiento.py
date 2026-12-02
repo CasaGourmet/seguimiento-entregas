@@ -310,10 +310,26 @@ def test_la_pagina_es_la_misma_para_cualquier_token_y_no_lo_lleva(cliente: TestC
     assert uno.headers["x-robots-tag"] == "noindex, nofollow"
     assert uno.headers["referrer-policy"] == "no-referrer"
     assert "Casa Gourmet" in uno.text
-    assert "Este link ya no está disponible. Si tenés una consulta, escribinos por WhatsApp" in (
-        uno.text
-    )
+    assert "Este link ya no está disponible." in uno.text
     assert "60000" in uno.text  # se actualiza sola cada 60 s
+
+
+def test_la_pagina_lleva_el_whatsapp_de_consultas_y_sigue_igual_para_cualquier_token(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UX-03: el número es uno para todo el sitio; no depende del pedido ni del token."""
+    from seguimiento.infra import config
+
+    sin = cliente.get("/s/" + "a" * 22).text
+    assert 'data-whatsapp=""' in sin
+    monkeypatch.setenv("WHATSAPP_CONSULTAS", "11 5555-0000")  # ficticio
+    config.get_settings.cache_clear()
+    uno = cliente.get("/s/" + "a" * 22)
+    dos = cliente.get("/s/" + "b" * 22)
+    assert uno.text == dos.text
+    assert 'data-whatsapp="5491155550000"' in uno.text
+    assert uno.headers["x-robots-tag"] == "noindex, nofollow"
+    assert uno.headers["cache-control"] == "no-store"
 
 
 def test_robots_txt_no_deja_indexar_nada(cliente: TestClient) -> None:

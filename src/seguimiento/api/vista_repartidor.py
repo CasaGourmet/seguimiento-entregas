@@ -127,86 +127,145 @@ PAGINA = """<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1a1a1a">
 <title>Mi recorrido - Casa Gourmet</title>
 <style>
-:root{--texto:#1a1a1a;--fondo:#f4f4f4;--borde:#767676;--rojo:#b00020;--ambar:#7a4a00;
---verde:#146c2e}
+:root{--texto:#1a1a1a;--suave:#4a4a4a;--fondo:#f2f2f2;--borde:#767676;--rojo:#b00020;
+--ambar:#7a4a00;--ambar-fondo:#fff3d6;--verde:#146c2e;--azul:#0b57d0;--cerrada:#e6e6e6}
 *{box-sizing:border-box}
-body{margin:0;background:var(--fondo);color:var(--texto);font:16px/1.4 system-ui,sans-serif}
-header{padding:12px 16px;background:#1a1a1a;color:#fff}
-header h1{margin:0;font-size:1.25rem}header p{margin:2px 0 0;font-size:1rem}
-main{padding:12px 16px 160px;max-width:36rem;margin:0 auto}
-#mensaje{padding:24px 16px;font-size:1.125rem;text-align:center}
-#aviso{position:sticky;top:0;z-index:5;margin:0 0 12px;padding:12px;border-radius:8px;
-background:#fff3d6;border:2px solid var(--ambar);font-weight:700}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--fondo);color:var(--texto);font:18px/1.4 system-ui,sans-serif}
+::selection{background:#0b57d0;color:#fff}
+:focus-visible{outline:3px solid var(--azul);outline-offset:2px}
+header{padding:12px 16px 14px;background:#1a1a1a;color:#fff}
+header h1{margin:0;font-size:1.25rem;line-height:1.2}
+header p{margin:2px 0 0;font-size:1rem}
+#progreso{margin-top:8px;font-weight:700}
+#progreso[hidden],#ir-proxima[hidden]{display:none}
+#ir-proxima{display:block;width:100%;min-height:48px;margin-top:10px;padding:8px 12px;
+border:2px solid #fff;border-radius:10px;background:transparent;color:#fff;font-weight:700;
+text-align:left}
+#ir-proxima:focus-visible{outline-color:#fff}
+main{padding:12px 16px 176px;max-width:36rem;margin:0 auto}
+#mensaje{margin:0;padding:24px 8px 8px;font-size:1.125rem;text-align:center}
+#reintentar[hidden],#mensaje[hidden]{display:none}
+#reintentar{max-width:20rem;margin:12px auto 0}
+#estado{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;
+margin:0 -16px 12px;padding:10px 16px;background:#333;color:#fff;font-size:1rem;font-weight:700}
+#estado[hidden]{display:none}
+#estado .punto{flex:none;width:12px;height:12px;border-radius:50%;background:#ffb74d}
+#estado.enviando .punto{background:#8fd19e}
+#estado .texto{flex:1 1 12rem}
+#estado button{flex:none;min-height:48px;padding:0 16px;border:2px solid #fff;border-radius:8px;
+background:transparent;color:#fff;font-weight:700}
+#estado button:focus-visible{outline-color:#fff}
+#aviso{margin:0 0 12px;padding:12px;border-radius:10px;background:var(--ambar-fondo);
+border:2px solid var(--ambar);color:var(--texto)}
+#aviso[hidden],#fin[hidden]{display:none}
+#aviso h2,#fin h2{margin:0 0 6px;font-size:1.125rem}
 #aviso p{margin:0 0 8px}
-#aviso button{margin-top:8px}
-#estado{margin:0 0 12px;padding:12px;border-radius:8px;background:#fff3d6;
-border:2px solid var(--ambar);font-weight:700}
-#estado[hidden],#aviso[hidden]{display:none}
-#estado button{margin-top:8px}
+#fin{margin:0 0 12px;padding:16px;border-radius:10px;background:#fff;border:3px solid var(--verde)}
+#fin p{margin:4px 0 0}
 ol{list-style:none;margin:0;padding:0}
-li{background:#fff;border:2px solid var(--borde);border-radius:10px;padding:12px;margin:0 0 12px;
-overflow-wrap:anywhere}
-li.llegando{border-color:var(--ambar);background:#fff3d6;border-width:4px}
-li.cerrada{opacity:1;background:#e9e9e9}
+li{background:#fff;border:2px solid var(--borde);border-radius:12px;padding:14px;margin:0 0 14px;
+overflow-wrap:anywhere;scroll-margin-top:72px}
+li.llegando{border-color:var(--ambar);border-width:4px;background:var(--ambar-fondo)}
+li.cerrada{background:var(--cerrada);border-color:#b0b0b0;padding:10px 14px}
+.llegando-texto{margin:0 0 6px;color:var(--ambar);font-weight:800;font-size:1rem}
 .fila{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
-.cliente{font-size:1.125rem;font-weight:700}
+.cliente{font-size:1.25rem;font-weight:800;line-height:1.25}
+li.cerrada .cliente{font-size:1.0625rem;font-weight:700}
 .hora{font-weight:700;white-space:nowrap}
-.estado{display:inline-block;margin:4px 0;padding:2px 8px;border-radius:6px;border:1px solid
-var(--texto);font-weight:700}
+.etiquetas{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
+.estado{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;
+border:2px solid var(--texto);font-size:1rem;font-weight:700;background:#fff}
+.estado.ok{border-color:var(--verde);color:var(--verde)}
+.estado.mal{border-color:var(--rojo);color:var(--rojo)}
 li.llegando .estado{background:var(--ambar);border-color:var(--ambar);color:#fff}
-.enviando{margin-left:8px;font-style:italic}
-.cobrar{display:block;margin:8px 0;padding:8px 12px;background:var(--rojo);color:#fff;
-font-size:1.125rem;font-weight:800;text-align:center;border-radius:6px}
-.comentario{margin:8px 0;white-space:pre-wrap}
-.botones{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-a.boton{display:flex;align-items:center;justify-content:center;min-height:48px;min-width:48px;
-padding:0 16px;border-radius:8px;background:#0b57d0;color:#fff;font-size:1rem;font-weight:700;
-text-decoration:none;flex:1 1 9rem}
+.pendiente{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;
+border:2px dashed var(--ambar);background:var(--ambar-fondo);color:var(--ambar);font-size:1rem;
+font-weight:700}
+.icono{width:1.1em;height:1.1em;flex:none;fill:none;stroke:currentColor;stroke-width:3;
+stroke-linecap:round;stroke-linejoin:round}
+.cobrar{display:block;margin:10px 0 0;padding:10px 12px;background:var(--rojo);color:#fff;
+font-size:1.125rem;font-weight:800;text-align:center;border-radius:8px;letter-spacing:.02em}
+.cobro{margin:6px 0 0;font-weight:700}
+.direccion{margin:10px 0 0;font-weight:700}
+.comentario{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#f4f4f4;
+white-space:pre-wrap}
+li.llegando .comentario{background:#fff}
+.botones{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+a.boton{display:flex;flex-direction:column;align-items:center;justify-content:center;
+min-height:52px;min-width:48px;padding:6px 16px;border-radius:10px;background:var(--azul);
+color:#fff;font-size:1.0625rem;font-weight:700;line-height:1.2;text-decoration:none;
+flex:1 1 9rem;text-align:center}
 a.boton.llamar{background:var(--verde)}
-button{font:inherit;cursor:pointer}
-button.grande{display:block;width:100%;min-height:56px;margin-top:12px;border:0;border-radius:10px;
-background:var(--verde);color:#fff;font-size:1.25rem;font-weight:800}
-button.secundario{background:#fff;color:var(--texto);border:2px solid var(--borde)}
-button.no{background:var(--rojo)}
-.acciones{display:flex;gap:8px;margin-top:12px}
-.acciones button.grande{flex:1 1 0;margin-top:0;font-size:1.125rem}
-button.grande:disabled{background:#c9c9c9;color:#4a4a4a;cursor:not-allowed}
-#cobro{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
-padding:16px;background:rgba(0,0,0,.6)}
-#cobro[hidden]{display:none}
-#cobro .caja{width:100%;max-width:24rem;padding:20px;border-radius:12px;background:#fff}
-#cobro h2,#motivo h2{margin:0 0 4px;font-size:1.5rem}
-#motivo{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-start;
+a.boton small{font-size:.875rem;font-weight:600}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+button:disabled{cursor:not-allowed}
+button.grande{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+min-height:56px;margin-top:12px;padding:8px 16px;border:0;border-radius:12px;
+background:var(--verde);color:#fff;font-size:1.25rem;font-weight:800;line-height:1.2;text-align:center}
+button.grande.secundario{background:#fff;color:var(--texto);border:2px solid var(--borde)}
+button.grande.peligro{background:#fff;color:var(--rojo);border:3px solid var(--rojo)}
+button.grande:disabled{background:#d6d6d6;color:#4a4a4a;border-color:#d6d6d6}
+button.enlace{display:block;min-height:48px;margin:6px 0 -6px;padding:0;border:0;background:none;
+color:var(--azul);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.acciones{margin-top:14px}
+.acciones button.entregar{min-height:64px;margin-top:0}
+.acciones button.noentregar{margin-top:16px}
+.dialogo{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-start;
 justify-content:center;padding:16px;background:rgba(0,0,0,.6);overflow-y:auto}
-#motivo[hidden]{display:none}
-#motivo .caja{width:100%;max-width:24rem;padding:20px;border-radius:12px;background:#fff}
+.dialogo[hidden]{display:none}
+.dialogo .caja{width:100%;max-width:24rem;margin:auto 0;padding:20px;border-radius:14px;
+background:#fff}
+.dialogo h2{margin:0 0 4px;font-size:1.5rem;line-height:1.2}
+.dialogo .quien{margin:0 0 4px;font-weight:700}
+#motivo fieldset{border:0;margin:12px 0 0;padding:0}
+#motivo legend{padding:0;font-weight:700}
 #motivo label.opcion{display:flex;align-items:center;gap:12px;min-height:56px;margin:8px 0 0;
 padding:8px 12px;border:2px solid var(--borde);border-radius:10px;font-size:1.125rem}
-#motivo label.opcion input{width:24px;height:24px;flex:none}
-#deshacer{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:12px 16px;
-background:#1a1a1a;color:#fff;box-shadow:0 -2px 8px rgba(0,0,0,.4)}
+#motivo label.opcion:has(input:checked){border-color:var(--rojo);border-width:3px;
+background:#fdeef0}
+#motivo label.opcion input{width:28px;height:28px;margin:0;flex:none;accent-color:var(--rojo)}
+#motivo-nota-caja{display:block;margin-top:12px;font-weight:700}
+#motivo-nota-caja[hidden]{display:none}
+#motivo textarea{display:block;width:100%;min-height:96px;margin-top:6px;padding:8px;font:inherit;
+font-weight:400;border:2px solid var(--borde);border-radius:10px}
+#motivo-falta{margin:8px 0 0;color:var(--suave);font-size:1rem;text-align:center}
+#motivo-falta:empty{display:none}
+#deshacer{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:10px 16px;
+padding-bottom:max(10px,env(safe-area-inset-bottom));background:#1a1a1a;color:#fff;
+box-shadow:0 -4px 12px rgba(0,0,0,.35)}
 #deshacer[hidden]{display:none}
-#deshacer p{margin:0 auto;max-width:36rem;font-size:1rem}
-#deshacer button.grande{max-width:36rem;margin:8px auto 0;background:#fff;color:#1a1a1a}
-#motivo textarea{display:block;width:100%;min-height:96px;margin-top:8px;padding:8px;
-font:inherit;border:2px solid var(--borde);border-radius:10px}
+#deshacer .dentro{display:flex;align-items:center;gap:12px;max-width:36rem;margin:0 auto}
+#deshacer p{flex:1 1 auto;margin:0;font-size:1rem;font-weight:700}
+#deshacer-boton{flex:none;min-height:48px;min-width:8.5rem;padding:0 14px;border:2px solid #fff;
+border-radius:10px;background:transparent;color:#fff;font-size:1rem;font-weight:700;
+font-variant-numeric:tabular-nums}
+#deshacer-boton:focus-visible{outline-color:#fff}
 </style></head><body>
-<header><h1>Mi recorrido</h1><p id="encabezado"></p></header>
-<main><p id="mensaje" role="status">Cargando tu ruta...</p>
-<div id="estado" role="status" hidden></div>
-<div id="aviso" role="alert" hidden></div><ol id="paradas"></ol></main>
-<div id="deshacer" hidden><p id="deshacer-texto" aria-live="polite"></p>
-<button type="button" class="grande" id="deshacer-boton">Deshacer</button></div>
-<div id="cobro" role="dialog" aria-modal="true" aria-labelledby="cobro-titulo" hidden>
-<div class="caja"><h2 id="cobro-titulo">¿Cobraste?</h2><p id="cobro-cliente"></p>
-<button type="button" class="grande" id="cobro-si">Sí</button>
-<button type="button" class="grande no" id="cobro-no">No</button>
-<button type="button" class="grande secundario" id="cobro-volver">Volver</button></div></div>
-<div id="motivo" role="dialog" aria-modal="true" aria-labelledby="motivo-titulo" hidden>
-<div class="caja"><h2 id="motivo-titulo">No entregado</h2><p id="motivo-cliente"></p>
-<fieldset style="border:0;margin:0;padding:0"><legend>¿Por qué no se pudo entregar?</legend>
+<header><h1>Mi recorrido</h1><p id="encabezado"></p>
+<p id="progreso" hidden></p>
+<button type="button" id="ir-proxima" hidden></button></header>
+<main><div id="estado" role="status" hidden></div>
+<p id="mensaje" role="status">Cargando tu ruta…</p>
+<button type="button" class="grande secundario" id="reintentar" hidden>Reintentar</button>
+<div id="aviso" role="alert" hidden></div>
+<div id="fin" role="status" hidden></div><ol id="paradas"></ol></main>
+<div id="deshacer" hidden><div class="dentro"><p id="deshacer-texto" aria-live="polite"></p>
+<button type="button" id="deshacer-boton">Deshacer</button></div></div>
+<div id="cobro" class="dialogo" role="dialog" aria-modal="true" aria-labelledby="cobro-titulo"
+hidden><div class="caja"><h2 id="cobro-titulo">¿Cobraste el efectivo?</h2>
+<p class="quien" id="cobro-cliente"></p>
+<button type="button" class="grande" id="cobro-si">Sí, cobré el efectivo</button>
+<button type="button" class="grande secundario" id="cobro-no">No cobré, pero lo entregué</button>
+<button type="button" class="enlace" id="cobro-volver">Volver sin marcar nada</button>
+</div></div>
+<div id="motivo" class="dialogo" role="dialog" aria-modal="true" aria-labelledby="motivo-titulo"
+hidden><div class="caja"><h2 id="motivo-titulo">No entregado</h2>
+<p class="quien" id="motivo-cliente"></p>
+<fieldset><legend>¿Por qué no se pudo entregar?</legend>
 <label class="opcion">
 <input type="radio" name="motivo" value="NO_HABIA_NADIE">No responde</label>
 <label class="opcion">
@@ -218,18 +277,25 @@ Dirección incorrecta o no encontrada</label>
 <input type="radio" name="motivo" value="OTRO">Otro</label></fieldset>
 <label id="motivo-nota-caja" hidden>Contanos qué pasó (obligatorio)
 <textarea id="motivo-nota" maxlength="1000"></textarea></label>
-<button type="button" class="grande no" id="motivo-confirmar" disabled>
-Confirmar: no entregado</button>
-<button type="button" class="grande secundario" id="motivo-volver">Volver</button></div></div>
+<button type="button" class="grande peligro" id="motivo-confirmar" disabled
+aria-describedby="motivo-falta">Confirmar: no entregado</button>
+<p id="motivo-falta" aria-live="polite"></p>
+<button type="button" class="enlace" id="motivo-volver">Volver sin marcar nada</button>
+</div></div>
 <script>
 (function () {
   var token = location.pathname.split("/").filter(Boolean).pop();
   var api = "/api/repartidor/" + encodeURIComponent(token);
   var mensaje = document.getElementById("mensaje");
+  var reintentar = document.getElementById("reintentar");
   var aviso = document.getElementById("aviso");
   var estadoEl = document.getElementById("estado");
+  var fin = document.getElementById("fin");
   var lista = document.getElementById("paradas");
+  var progreso = document.getElementById("progreso");
+  var irProxima = document.getElementById("ir-proxima");
   var dialogo = document.getElementById("cobro");
+  var dialogoMotivo = document.getElementById("motivo");
   // servidor: la última ruta que mandó el servidor. cola: acciones tocadas que el servidor
   // todavía no confirmó, en orden; se muestran ya hechas (RNF-07) y se envían de a una.
   // Las dos (y el último toque y los avisos) quedan guardadas en el celular (HU-12).
@@ -244,13 +310,22 @@ Confirmar: no entregado</button>
   var version = 0;  // sube cada vez que cambia `servidor`: descarta respuestas viejas
   var paradaEnCobro = null;
   var paradaEnMotivo = null;
+  var abiertas = {};  // paradas cerradas que el repartidor desplegó para ver sus datos
+  var proxima = null;  // la parada abierta que sigue: la "Llegando" o la primera en orden
+  var volverA = null;  // el botón que abrió un diálogo: el foco vuelve ahí al cerrarlo
   // ultima: el último toque, que se puede deshacer durante 2 minutos (HU-11, CU-15).
   var ultima = null;
   var reloj = null;
   var PLAZO_DESHACER = 2 * 60 * 1000;
   var ESPERA_RED = 20 * 1000;  // sin respuesta en 20 s: se da por perdido y se reintenta
   var CADA = 30 * 1000;  // reintento automático (CU-17)
-  var SIN_LINK = "Link no disponible. Pedile uno nuevo a Casa Gourmet.";
+  var SIN_LINK = "Este link ya no funciona. Pedile uno nuevo a Administración.";
+  var SVG = "http://www.w3.org/2000/svg";
+  var TRAZOS = {
+    bien: "M5 12.5l4.5 4.5L19 7",
+    mal: "M6 6l12 12M18 6L6 18",
+    reloj: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18"
+  };
 
   function el(tag, clase, texto) {
     var nodo = document.createElement(tag);
@@ -258,11 +333,28 @@ Confirmar: no entregado</button>
     if (texto != null) nodo.textContent = texto;
     return nodo;
   }
-  function boton(texto, url, clase) {
+  function icono(nombre) {
+    var svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "icono");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var trazo = document.createElementNS(SVG, "path");
+    trazo.setAttribute("d", TRAZOS[nombre]);
+    svg.appendChild(trazo);
+    return svg;
+  }
+  function conIcono(nodo, nombre) {
+    nodo.insertBefore(icono(nombre), nodo.firstChild);
+    return nodo;
+  }
+  function boton(texto, url, clase, detalle) {
     var a = el("a", "boton " + (clase || ""), texto);
     a.href = url;
+    if (detalle) a.appendChild(el("small", "", detalle));
     return a;
   }
+  function nombre(p) { return p.orden + ". " + (p.cliente || "Sin nombre"); }
+  function cerrada(p) { return p.estado === "ENTREGADA" || p.estado === "NO_ENTREGADA"; }
   function nuevaClave() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
     var b = crypto.getRandomValues(new Uint8Array(16));
@@ -337,6 +429,8 @@ Confirmar: no entregado</button>
   }
 
   // --- Avisos y estado de la conexión (CU-17) -----------------------------------------------
+  // La conexión va en una franja oscura fija arriba; los avisos de algo que salió mal, en una
+  // caja ámbar aparte que dice qué pasó, cómo quedó y qué hacer.
   function avisar(texto) {
     if (texto === null) avisos = [];
     else if (avisos.indexOf(texto) < 0) avisos.push(texto);
@@ -345,6 +439,10 @@ Confirmar: no entregado</button>
   }
   function pintarAvisos() {
     aviso.textContent = "";
+    if (avisos.length) {
+      aviso.appendChild(el("h2", "", avisos.length === 1 ? "Atención" : "Atención (" +
+        avisos.length + ")"));
+    }
     avisos.forEach(function (t) { aviso.appendChild(el("p", "", t)); });
     if (avisos.length) {
       var b = el("button", "grande secundario", "Entendido");
@@ -358,18 +456,24 @@ Confirmar: no entregado</button>
     var n = cola.length;
     var texto = "";
     if (n) {
-      texto = (sinSenal ? "Sin señal. " : "") + n + (n === 1 ? " pendiente" : " pendientes") +
-        " de enviar." + (sinSenal ? " Se envían solas cuando vuelva la señal." : "");
+      texto = (sinSenal ? "Sin señal · " : "Enviando · ") + n +
+        (n === 1 ? " pendiente" : " pendientes") + " de enviar." +
+        (sinSenal ? " Se envían solas cuando vuelva la señal." : "");
     } else if (sinSenal && servidor) {
-      texto = "Sin señal. Estás viendo la última ruta guardada en este celular.";
+      texto = "Sin señal · Estás viendo la última ruta guardada en este celular.";
     }
     if (sinAlmacen) {
       texto += (texto ? " " : "") + "Este celular no guarda datos sin señal: no cierres esta " +
         "pantalla hasta que se envíe todo.";
     }
-    estadoEl.textContent = texto;
+    estadoEl.textContent = "";
+    estadoEl.className = sinSenal ? "" : "enviando";
+    if (texto) {
+      estadoEl.appendChild(el("span", "punto"));
+      estadoEl.appendChild(el("span", "texto", texto));
+    }
     if (n && !linkMuerto) {
-      var b = el("button", "grande secundario", "Enviar ahora");
+      var b = el("button", "", "Enviar ahora");
       b.type = "button";
       b.addEventListener("click", function () { enviar(); });
       estadoEl.appendChild(b);
@@ -400,48 +504,109 @@ Confirmar: no entregado</button>
       return p;
     });
   }
-  function tarjeta(p) {
-    var cerrada = p.estado === "ENTREGADA" || p.estado === "NO_ENTREGADA";
-    var li = el("li", p.estado === "LLEGANDO" ? "llegando" : cerrada ? "cerrada" : "");
-    li.dataset.parada = p.id;
-    var fila = el("div", "fila");
-    fila.appendChild(el("span", "cliente", p.orden + ". " + (p.cliente || "Sin nombre")));
-    if (p.hora) fila.appendChild(el("span", "hora", p.hora));
-    li.appendChild(fila);
-    li.appendChild(el("span", "estado", p.estado_texto));
-    if (p.pendiente) {
-      li.appendChild(el("span", "enviando", sinSenal ? "Pendiente de enviar" : "Enviando..."));
-    }
-    if (p.cobrar_efectivo) li.appendChild(el("span", "cobrar", "COBRAR EFECTIVO"));
-    if (p.estado === "ENTREGADA" && p.cobro === "SI") {
-      li.appendChild(el("p", "", "Efectivo cobrado"));
-    }
-    if (p.estado === "ENTREGADA" && p.cobro === "NO") {
-      li.appendChild(el("p", "", "Efectivo sin cobrar"));
-    }
+  function datos(li, p) {  // dirección, comentario, llamar y cómo llegar
     var donde = [p.direccion, p.localidad].filter(Boolean).join(", ");
-    li.appendChild(el("p", "", donde || "Sin dirección"));
+    li.appendChild(el("p", "direccion", donde || "Sin dirección"));
     if (p.comentario) li.appendChild(el("p", "comentario", p.comentario));
     var botones = el("div", "botones");
     if (p.telefono_url) {
-      botones.appendChild(boton("Llamar " + p.telefono, p.telefono_url, "llamar"));
+      botones.appendChild(boton("Llamar", p.telefono_url, "llamar", p.telefono));
     }
-    if (p.maps_url) botones.appendChild(boton("Abrir en Maps", p.maps_url));
+    if (p.maps_url) botones.appendChild(boton("Cómo llegar", p.maps_url));
     if (botones.firstChild) li.appendChild(botones);
     if (!p.telefono_url && p.telefono) li.appendChild(el("p", "", "Teléfono: " + p.telefono));
+  }
+  function tarjeta(p) {
+    var hecha = cerrada(p);
+    var li = el("li", p.estado === "LLEGANDO" ? "llegando" : hecha ? "cerrada" : "");
+    li.dataset.parada = p.id;
+    li.id = "parada-" + p.id;
+    li.tabIndex = -1;
+    if (p.estado === "LLEGANDO") li.appendChild(el("p", "llegando-texto", "Estás llegando"));
+    var fila = el("div", "fila");
+    fila.appendChild(el("span", "cliente", nombre(p)));
+    if (p.hora) fila.appendChild(el("span", "hora", p.hora));
+    li.appendChild(fila);
+    var etiquetas = el("div", "etiquetas");
+    var estado = el("span", "estado", p.estado_texto);
+    if (p.estado === "ENTREGADA") { estado.className += " ok"; conIcono(estado, "bien"); }
+    if (p.estado === "NO_ENTREGADA") { estado.className += " mal"; conIcono(estado, "mal"); }
+    etiquetas.appendChild(estado);
+    if (p.pendiente) {
+      etiquetas.appendChild(conIcono(el("span", "pendiente", sinSenal
+        ? "Guardado en el celular, falta enviar" : "Enviando…"), "reloj"));
+    }
+    li.appendChild(etiquetas);
+    if (p.cobrar_efectivo) li.appendChild(el("span", "cobrar", "COBRAR EFECTIVO"));
+    if (p.estado === "ENTREGADA" && p.cobro === "SI") {
+      li.appendChild(el("p", "cobro", "Efectivo cobrado"));
+    }
+    if (p.estado === "ENTREGADA" && p.cobro === "NO") {
+      li.appendChild(el("p", "cobro", "Efectivo sin cobrar"));
+    }
+    if (hecha) {  // compacta: los datos se despliegan solo si hacen falta
+      var ver = el("button", "enlace", abiertas[p.id] ? "Ocultar datos" : "Ver datos");
+      ver.type = "button";
+      ver.setAttribute("aria-expanded", abiertas[p.id] ? "true" : "false");
+      ver.addEventListener("click", function () {
+        abiertas[p.id] = !abiertas[p.id];
+        dibujar(false);
+        var mismo = lista.querySelector("[data-parada='" + p.id + "'] button.enlace");
+        if (mismo) mismo.focus();
+      });
+      li.appendChild(ver);
+      if (abiertas[p.id]) datos(li, p);
+      return li;
+    }
+    datos(li, p);
     if (p.puede_entregar && !linkMuerto) {
       var acciones = el("div", "acciones");
-      var entregado = el("button", "grande entregar", "Entregado");
+      var entregado = conIcono(el("button", "grande entregar", "Entregado"), "bien");
       entregado.type = "button";
-      entregado.addEventListener("click", function () { tocarEntregado(p); });
-      var noEntregado = el("button", "grande no noentregar", "No entregado");
+      entregado.setAttribute("aria-label", "Entregado: " + nombre(p));
+      entregado.addEventListener("click", function () { tocarEntregado(p, entregado); });
+      var noEntregado = conIcono(el("button", "grande peligro noentregar", "No entregado"), "mal");
       noEntregado.type = "button";
-      noEntregado.addEventListener("click", function () { tocarNoEntregado(p); });
+      noEntregado.setAttribute("aria-label", "No entregado: " + nombre(p));
+      noEntregado.addEventListener("click", function () { tocarNoEntregado(p, noEntregado); });
       acciones.appendChild(entregado);
       acciones.appendChild(noEntregado);
       li.appendChild(acciones);
     }
     return li;
+  }
+  function pintarProgreso(paradas) {
+    var total = paradas.length;
+    var hechas = paradas.filter(cerrada);
+    var abiertasYa = paradas.filter(function (p) { return p.puede_entregar; });
+    proxima = null;
+    abiertasYa.forEach(function (p) {
+      if (!proxima || (p.estado === "LLEGANDO" && proxima.estado !== "LLEGANDO")) proxima = p;
+    });
+    progreso.textContent = total ? "Hechas " + hechas.length + " de " + total : "";
+    progreso.hidden = !total;
+    irProxima.hidden = !proxima || linkMuerto;
+    irProxima.textContent = proxima ? "Ir a la próxima: " + nombre(proxima) : "";
+    // Ruta terminada: nada abierto y al menos una parada.
+    fin.textContent = "";
+    fin.hidden = !total || hechas.length !== total;
+    if (fin.hidden) return;
+    var entregadas = hechas.filter(function (p) { return p.estado === "ENTREGADA"; });
+    var cobradas = entregadas.filter(function (p) { return p.cobro === "SI"; }).length;
+    var sinCobrar = entregadas.filter(function (p) { return p.cobro === "NO"; }).length;
+    var resumen = entregadas.length + (entregadas.length === 1 ? " entregada" : " entregadas") +
+      " · " + (total - entregadas.length) +
+      (total - entregadas.length === 1 ? " no entregada" : " no entregadas");
+    fin.appendChild(el("h2", "", "Ruta terminada"));
+    fin.appendChild(el("p", "", resumen));
+    if (cobradas || sinCobrar) {
+      fin.appendChild(el("p", "", "Efectivo: cobrado en " + cobradas +
+        (sinCobrar ? ", sin cobrar en " + sinCobrar : "") + "."));
+    }
+    if (cola.length) {
+      fin.appendChild(el("p", "", "Falta enviar " + cola.length +
+        (cola.length === 1 ? " parada" : " paradas") + ": se envían solas con señal."));
+    }
   }
   function dibujar(irALlegando) {
     if (!servidor) return;
@@ -453,22 +618,50 @@ Confirmar: no entregado</button>
       if (p.estado === "LLEGANDO") llegando = li;
       lista.appendChild(li);
     });
+    pintarProgreso(paradas);
     pintarEstado();
     if (irALlegando && llegando) llegando.scrollIntoView({block: "center"});
   }
+  irProxima.addEventListener("click", function () {
+    if (!proxima) return;
+    var li = document.getElementById("parada-" + proxima.id);
+    if (!li) return;
+    li.scrollIntoView({block: "start"});
+    li.focus({preventScroll: true});
+  });
+
+  // --- Diálogos: Atrás del celular los cierra sin marcar nada --------------------------------
+  // Al abrir uno se agrega un paso al historial (misma dirección); Atrás lo saca y cierra el
+  // diálogo como "Volver". Cerrarlo con un botón saca ese paso.
+  function abrirDialogo(caja, desde) {
+    volverA = desde || null;
+    caja.hidden = false;
+    if (window.history && history.pushState) history.pushState({dialogo: true}, "");
+  }
+  function cerrarDialogo(caja, devolverFoco) {
+    if (caja.hidden) return;
+    caja.hidden = true;
+    if (history.state && history.state.dialogo) history.back();
+    if (devolverFoco && volverA && document.body.contains(volverA)) volverA.focus();
+    volverA = null;
+  }
+  window.addEventListener("popstate", function () {
+    if (!dialogo.hidden) { paradaEnCobro = null; cerrarDialogo(dialogo, true); }
+    if (!dialogoMotivo.hidden) { paradaEnMotivo = null; cerrarDialogo(dialogoMotivo, true); }
+  });
 
   // --- Entregado y "¿Cobraste?" (CU-13, RN-13) ---------------------------------------------
-  function tocarEntregado(p) {
+  function tocarEntregado(p, desde) {
     if (!p.efectivo) return registrar(p, {estado: "ENTREGADA"});
     paradaEnCobro = p;
-    document.getElementById("cobro-cliente").textContent = p.orden + ". " + (p.cliente || "");
-    dialogo.hidden = false;
+    document.getElementById("cobro-cliente").textContent = nombre(p);
+    abrirDialogo(dialogo, desde);
     document.getElementById("cobro-si").focus();
   }
   function responderCobro(cobrado) {
     var p = paradaEnCobro;
     paradaEnCobro = null;
-    dialogo.hidden = true;
+    cerrarDialogo(dialogo, cobrado === undefined);
     if (p && cobrado !== undefined) registrar(p, {estado: "ENTREGADA", cobrado: cobrado});
   }
   document.getElementById("cobro-si").addEventListener("click", function () {
@@ -486,6 +679,7 @@ Confirmar: no entregado</button>
   var cajaNota = document.getElementById("motivo-nota-caja");
   var nota = document.getElementById("motivo-nota");
   var confirmar = document.getElementById("motivo-confirmar");
+  var falta = document.getElementById("motivo-falta");
   function motivoElegido() {
     var elegido = document.querySelector("#motivo input[name=motivo]:checked");
     return elegido ? elegido.value : null;
@@ -495,14 +689,16 @@ Confirmar: no entregado</button>
     cajaNota.hidden = motivo !== "OTRO";
     // Confirmar solo con motivo y, si es "Otro", con una nota escrita.
     confirmar.disabled = !motivo || (motivo === "OTRO" && !nota.value.trim());
+    falta.textContent = !motivo ? "Elegí un motivo para confirmar."
+      : confirmar.disabled ? "Escribí qué pasó para confirmar." : "";
   }
-  function tocarNoEntregado(p) {
+  function tocarNoEntregado(p, desde) {
     paradaEnMotivo = p;
     opciones.forEach(function (o) { o.checked = false; });
     nota.value = "";
     revisarMotivo();
-    document.getElementById("motivo-cliente").textContent = p.orden + ". " + (p.cliente || "");
-    document.getElementById("motivo").hidden = false;
+    document.getElementById("motivo-cliente").textContent = nombre(p);
+    abrirDialogo(dialogoMotivo, desde);
     opciones[0].focus();
   }
   opciones.forEach(function (o) { o.addEventListener("change", revisarMotivo); });
@@ -512,14 +708,14 @@ Confirmar: no entregado</button>
     var motivo = motivoElegido();
     if (!p || !motivo || confirmar.disabled) return;
     paradaEnMotivo = null;  // un solo toque: el botón no puede registrar dos veces
-    document.getElementById("motivo").hidden = true;
+    cerrarDialogo(dialogoMotivo, false);
     var cuerpo = {estado: "NO_ENTREGADA", motivo: motivo};
     if (motivo === "OTRO") cuerpo.nota = nota.value.trim();
     registrar(p, cuerpo);
   });
   document.getElementById("motivo-volver").addEventListener("click", function () {
     paradaEnMotivo = null;  // no marca nada
-    document.getElementById("motivo").hidden = true;
+    cerrarDialogo(dialogoMotivo, true);
   });
 
   function registrar(p, resultado) {
@@ -541,7 +737,7 @@ Confirmar: no entregado</button>
   function ofrecerDeshacer(p, cuerpo) {
     var que = cuerpo.estado === "NO_ENTREGADA" ? "No entregado" : "Entregado";
     ultima = {parada_id: p.id, orden: p.orden, clave: cuerpo.id_accion,
-      texto: p.orden + ". " + (p.cliente || "Sin nombre") + ": " + que,
+      texto: "Marcaste " + nombre(p) + " como " + que + ".",
       hasta: Date.now() + PLAZO_DESHACER};
     if (!reloj) reloj = setInterval(mostrarDeshacer, 1000);
     mostrarDeshacer();
@@ -554,12 +750,13 @@ Confirmar: no entregado</button>
     if (habia) guardar();
   }
   function mostrarDeshacer() {
-    var falta = ultima ? ultima.hasta - Date.now() : 0;
-    if (falta <= 0 || linkMuerto) return quitarDeshacer();
-    var segundos = Math.ceil(falta / 1000);
+    var queda = ultima ? ultima.hasta - Date.now() : 0;
+    if (queda <= 0 || linkMuerto) return quitarDeshacer();
+    var segundos = Math.ceil(queda / 1000);
     var mmss = Math.floor(segundos / 60) + ":" + ("0" + (segundos % 60)).slice(-2);
-    barraTexto.textContent = ultima.texto;
-    barraBoton.textContent = "Deshacer (" + mmss + ")";
+    if (barraTexto.textContent !== ultima.texto) barraTexto.textContent = ultima.texto;
+    barraBoton.textContent = "Deshacer " + mmss;
+    barraBoton.setAttribute("aria-label", "Deshacer: " + ultima.texto);
     barra.hidden = false;
   }
   barraBoton.addEventListener("click", function () {
@@ -608,8 +805,12 @@ Confirmar: no entregado</button>
     lista.textContent = "";
     mensaje.hidden = false;
     mensaje.textContent = SIN_LINK;
+    reintentar.hidden = true;
     estadoEl.hidden = true;
     aviso.hidden = true;
+    fin.hidden = true;
+    progreso.hidden = true;
+    irProxima.hidden = true;
     escritura = escritura.then(function () { return escribir(null); }).catch(function () {});
   }
 
@@ -643,25 +844,26 @@ Confirmar: no entregado</button>
       }
       if (r.status === 409 && deshacer) {
         cola.shift();
-        return r.json().catch(function () { return {}; }).then(function (error) {
-          avisar("No se pudo deshacer la parada " + accion.orden + ". " +
-            (error.detail || "") + " Si hace falta, avisale a la oficina.");
-          return pedirRuta();
-        }).then(function (datos) { servidor = datos; version++; listo(false); });
+        avisar("No se pudo deshacer la parada " + accion.orden + ": pasaron los 2 minutos " +
+          "o Administración ya la había cambiado. Te mostramos cómo quedó. Si está mal, " +
+          "avisale a Administración.");
+        return pedirRuta().then(function (datos) { servidor = datos; version++; listo(false); });
       }
       if (r.status === 409) {
         cola.shift();
         descartar(accion);
-        avisar("La parada " + accion.orden + " ya había cambiado (por ejemplo, la cerró la " +
-          "oficina). Te mostramos cómo quedó." +
-          (accion.cuerpo.cobrado === true ? " Si cobraste, avisale a la oficina." : ""));
+        avisar("La parada " + accion.orden + " ya había cambiado (por ejemplo, la cerró " +
+          "Administración). Te mostramos cómo quedó." +
+          (accion.cuerpo.cobrado === true
+            ? " Avisale a Administración que cobraste el efectivo." : ""));
         return pedirRuta().then(function (datos) { servidor = datos; version++; listo(false); });
       }
       if (r.status === 404) return morir();
       if (r.status === 422) {
         cola.shift();
         descartar(accion);
-        avisar("No se pudo registrar la parada " + accion.orden + ". Avisale a la oficina.");
+        avisar("No se pudo registrar la parada " + accion.orden + ": quedó como estaba. " +
+          "Avisale a Administración qué pasó con esa entrega.");
         listo(false);
         return;
       }
@@ -686,7 +888,7 @@ Confirmar: no entregado</button>
   function pedirRuta() {
     return pedir(api + "/paradas", {}).then(function (r) {
       if (r.status === 404) { var m = new Error(SIN_LINK); m.muerto = true; throw m; }
-      if (!r.ok) throw new Error("No pudimos cargar tu ruta. Probá de nuevo en un rato.");
+      if (!r.ok) throw new Error("No pudimos cargar tu ruta. Tocá Reintentar en un rato.");
       return r.json();
     }, function () {
       var e = new Error("Sin señal."); e.red = true; throw e;
@@ -695,17 +897,21 @@ Confirmar: no entregado</button>
   function mostrar(irALlegando) {
     var fecha = servidor.ruta.fecha.split("-").reverse().join("/");
     document.getElementById("encabezado").textContent = servidor.ruta.repartidor + " · " + fecha;
+    reintentar.hidden = true;
     if (!servidor.paradas.length) {
       mensaje.hidden = false;
-      mensaje.textContent = "Tu ruta no tiene paradas.";
+      mensaje.textContent = "Tu ruta todavía no tiene paradas. Si te parece un error, " +
+        "avisale a Administración.";
+      lista.textContent = "";
+      pintarProgreso([]);
       pintarEstado();
       return;
     }
     mensaje.hidden = true;
     dibujar(irALlegando);
   }
-  // Vuelve a pedir la ruta (la oficina pudo cambiar algo), pero solo si no hay nada por enviar
-  // y nada cambió mientras tanto: lo pendiente va primero y su respuesta ya trae la ruta nueva.
+  // Vuelve a pedir la ruta (Administración pudo cambiar algo), pero solo si no hay nada por
+  // enviar y nada cambió mientras tanto: lo pendiente va primero y su respuesta ya trae la ruta.
   function refrescar(irALlegando) {
     if (enviando || cola.length || linkMuerto || refrescando) return Promise.resolve();
     refrescando = true;
@@ -730,12 +936,18 @@ Confirmar: no entregado</button>
       mensaje.textContent = e.red
         ? "Sin señal. Abrí este link una vez con señal para guardar tu ruta en el celular."
         : e.message;
+      reintentar.hidden = false;
     });
   }
   function sincronizar(irALlegando) {
     if (cola.length) enviar();
     else refrescar(irALlegando);
   }
+  reintentar.addEventListener("click", function () {
+    mensaje.textContent = "Cargando tu ruta…";
+    reintentar.hidden = true;
+    refrescar(true);
+  });
 
   function arrancar() {
     if ("serviceWorker" in navigator) {  // abrir el link sin señal (RF-20): ver /r/sw.js

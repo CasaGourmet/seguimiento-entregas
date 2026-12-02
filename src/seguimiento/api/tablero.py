@@ -1,11 +1,15 @@
-"""Tablero del día, salida, cierre en tanda y avisos de "salió" (HU-03, HU-04, HU-07, HU-13).
+"""Tablero del día, salida, cierre en tanda, avisos de "salió" y link del repartidor.
+
+(HU-03, HU-04, HU-07, HU-13 y el link del repartidor desde el panel, RF-15 / CU-06.)
 
 La API vive en `/api/panel/tablero` detrás de la sesión (RF-01) y la pantalla en `/tablero`.
 La pantalla vuelve a pedir los datos cada 30 segundos (RF-11). Marcar la salida y cerrar la
-ruta exigen CSRF. Los avisos usan la API de `avisos.py`; acá solo se dibujan.
+ruta exigen CSRF. Los avisos usan la API de `avisos.py` y el link del repartidor la de
+`links.py`; acá solo se dibujan. El tablero dice si una ruta tiene link activo, pero nunca
+trae el token: el link se pide aparte, solo cuando se lo quiere copiar o mandar.
 """
 
-from datetime import date, time
+from datetime import date, datetime, time
 from html import escape
 from typing import Annotated, Any
 
@@ -23,6 +27,7 @@ from seguimiento.api.acceso import (
 from seguimiento.dominio.aviso import ESTADOS_AVISABLES
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta, OrigenEvento
 from seguimiento.dominio.franja import calcular_franja
+from seguimiento.dominio.links import vencimiento_repartidor
 from seguimiento.dominio.recorrido import NadaParaCerrar, RutaYaSalio
 from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
@@ -35,6 +40,7 @@ from seguimiento.dominio.tablero import (
 )
 from seguimiento.dominio.tiempo import a_art
 from seguimiento.infra.modelos import Usuario
+from seguimiento.infra.servicio_links import links_vigentes_por_ruta
 from seguimiento.infra.servicio_recorrido import cerrar_ruta_en_tanda, salir_ruta
 from seguimiento.infra.servicio_tablero import ParadaDelDia, RutaDelDia, tablero_del_dia
 
@@ -78,7 +84,16 @@ def _parada(r: RutaDelDia, p: ParadaDelDia) -> dict[str, Any]:
     }
 
 
-def _ruta(r: RutaDelDia) -> dict[str, Any]:
+def _link(creado: datetime | None, se_puede: bool) -> dict[str, Any]:
+    """Si la ruta tiene link activo y desde qué hora. Sin token: el link se pide aparte."""
+    return {
+        "activo": creado is not None,
+        "creado": None if creado is None else f"{a_art(creado):%H:%M}",
+        "se_puede_crear": se_puede,
+    }
+
+
+def _ruta(r: RutaDelDia, link: dict[str, Any]) -> dict[str, Any]:
     conteo = r.conteo
     faltantes = ordenes_faltantes(p.orden for p in r.paradas)
     return {
@@ -97,6 +112,7 @@ def _ruta(r: RutaDelDia) -> dict[str, Any]:
         "aviso_ordenes": texto_ordenes_faltantes(faltantes),
         "avisos_pendientes": sum(1 for p in r.paradas if _aviso_pendiente(r, p)),
         "paradas": [_parada(r, p) for p in r.paradas],
+        "link": link,
     }
 
 
@@ -111,12 +127,16 @@ def get_tablero(
     hoy = a_art(ahora).date()
     elegida = fecha or hoy
     response.headers["Cache-Control"] = "no-store"
+    rutas = tablero_del_dia(sesion, elegida)
+    creados = links_vigentes_por_ruta(sesion, [r.id for r in rutas], ahora)
+    # El link vence a las 23:59 del día de la ruta: después ya no tiene sentido crearlo (RN-15).
+    se_puede = ahora <= vencimiento_repartidor(elegida)
     return {
         "fecha": elegida.isoformat(),
         "fecha_texto": f"{elegida:%d/%m/%Y}",
         "es_hoy": elegida == hoy,
         "actualizado": f"{a_art(ahora):%H:%M:%S}",
-        "rutas": [_ruta(r) for r in tablero_del_dia(sesion, elegida)],
+        "rutas": [_ruta(r, _link(creados.get(r.id), se_puede)) for r in rutas],
     }
 
 
@@ -202,6 +222,20 @@ th{background:#fafafa}
 .avisos .enviar{background:#1b6e2f;color:#fff;border:1px solid #1b6e2f;border-radius:3px}
 .avisos .franja{color:#555}
 td .a-txt{margin-right:.4rem}
+.link{margin:.3rem .6rem .6rem;padding:.5rem .7rem;border:1px solid #b9cdf0;border-radius:4px;
+  background:#f4f8ff}
+.link h3{margin:0 0 .3rem;font-size:.95rem}
+.link p{margin:.25rem 0}
+.link .fila-botones{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.35rem 0}
+.link button,.link a.boton{margin:0;padding:.4rem .9rem;font-size:.9rem;border-radius:3px;
+  border:1px solid #999;background:#fff;color:#222;cursor:pointer;text-decoration:none}
+.link .principal{background:#0b57d0;color:#fff;border-color:#0b57d0;font-weight:600}
+.link a.wa{background:#1b6e2f;color:#fff;border-color:#1b6e2f;font-weight:600}
+.link .chico{font-size:.82rem;padding:.2rem .6rem}
+.link input{width:100%;max-width:38rem;font-family:monospace;font-size:.85rem;padding:.3rem}
+.link .nota{color:#555;font-size:.85rem}
+.link .listo{color:#1b6e2f;font-weight:600}
+.link .msj-ok{color:#1b6e2f}.link .msj-error{color:#b00020;font-weight:600}
 </style>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -210,6 +244,161 @@ const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const salidasPendientes = new Set();
 const cierresPendientes = new Set();
 const avisosEnCurso = new Set();
+// Link del repartidor. El tablero solo dice si hay link activo; el link (con su token) se pide
+// aparte y queda en memoria de esta pestaña mientras se lo copia o se lo manda.
+const linksVisibles = new Map();
+const linksEnCurso = new Set();
+const mensajesLink = new Map();
+async function accionLink(r, metodo, url, cuerpo) {
+  linksEnCurso.add(r.id);
+  mensajesLink.delete(r.id);
+  dibujar(ultimosDatos);
+  const headers = { Accept: 'application/json' };
+  if (metodo !== 'GET') headers['X-CSRF-Token'] = csrf;
+  if (cuerpo) headers['Content-Type'] = 'application/json';
+  try {
+    const resp = await fetch(url, {
+      method: metodo, headers, cache: 'no-store',
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    if (resp.status === 401) { location.href = '/login'; return { login: true }; }
+    let datos = null;
+    try { datos = await resp.json(); } catch (e) { datos = null; }
+    return { estado: resp.status, ok: resp.ok, datos };
+  } catch (e) {
+    return null;
+  } finally {
+    linksEnCurso.delete(r.id);
+  }
+}
+function codigoDe(res) {
+  const d = res && res.datos && res.datos.detail;
+  return d && typeof d === 'object' ? d.codigo : null;
+}
+async function crearLink(r, reemplazar) {
+  if (reemplazar && !window.confirm(`¿Hacer un link nuevo para ${r.repartidor}? ` +
+    'El que ya le mandaste deja de funcionar y vas a tener que mandarle el nuevo.')) return;
+  const res = await accionLink(r, 'POST', `/api/rutas/${r.id}/link-repartidor`,
+    { reemplazar: !!reemplazar });
+  if (res && res.login) return;
+  if (res && res.ok) {
+    linksVisibles.set(r.id, res.datos);
+    mensajesLink.set(r.id, ['ok', reemplazar
+      ? 'Listo: hay un link nuevo. El anterior ya no funciona: mandale este.'
+      : 'Listo: link creado. Ahora mandáselo por WhatsApp.']);
+  } else if (codigoDe(res) === 'LINK_YA_EXISTE') {
+    mensajesLink.set(r.id, ['error',
+      'Esta ruta ya tenía un link (quizás desde otra pestaña). Tocá "Ver el link".']);
+  } else if (codigoDe(res) === 'RUTA_YA_PASO') {
+    mensajesLink.set(r.id, ['error',
+      'Esta ruta es de un día que ya pasó: no se puede hacer link.']);
+  } else {
+    mensajesLink.set(r.id, ['error',
+      'No se pudo crear el link. Revisá la conexión y probá de nuevo.']);
+  }
+  await cargar();
+}
+async function verLink(r) {
+  const res = await accionLink(r, 'GET', `/api/rutas/${r.id}/link-repartidor`);
+  if (res && res.login) return;
+  if (res && res.ok) {
+    linksVisibles.set(r.id, res.datos);
+  } else if (codigoDe(res) === 'SIN_LINK') {
+    mensajesLink.set(r.id, ['error', 'Esta ruta ya no tiene un link activo. Creá uno nuevo.']);
+  } else {
+    mensajesLink.set(r.id, ['error', 'No se pudo traer el link. Probá de nuevo.']);
+  }
+  await cargar();
+}
+async function anularLink(r) {
+  if (!window.confirm(`¿Anular el link de ${r.repartidor}? Deja de funcionar ya mismo. ` +
+    'Usalo si lo mandaste a otra persona o si el repartidor perdió el celular.')) return;
+  const res = await accionLink(r, 'POST', `/api/rutas/${r.id}/link-repartidor/anular`);
+  if (res && res.login) return;
+  if (res && res.ok) {
+    linksVisibles.delete(r.id);
+    mensajesLink.set(r.id, ['ok', 'Link anulado: ya no funciona. Si hace falta, creá uno nuevo.']);
+  } else if (codigoDe(res) === 'SIN_LINK') {
+    linksVisibles.delete(r.id);
+    mensajesLink.set(r.id, ['ok', 'Esta ruta ya no tenía un link activo.']);
+  } else {
+    mensajesLink.set(r.id, ['error', 'No se pudo anular el link. Probá de nuevo.']);
+  }
+  await cargar();
+}
+async function copiarLink(r, url, campo) {
+  let copiado = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    copiado = true;
+  } catch (e) {
+    try { campo.focus(); campo.select(); copiado = document.execCommand('copy'); }
+    catch (e2) { copiado = false; }
+  }
+  mensajesLink.set(r.id, copiado
+    ? ['ok', `Link copiado. Pegalo en el chat de ${r.repartidor}.`]
+    : ['error', 'No se pudo copiar solo: tocá el link, seleccionalo y copialo a mano.']);
+  dibujar(ultimosDatos);
+}
+function dibujarLink(r) {
+  const caja = el('div', null, 'link');
+  caja.setAttribute('aria-label', `Link del repartidor ${r.repartidor}`);
+  caja.appendChild(el('h3', `Link del repartidor: ${r.repartidor}`));
+  const L = r.link;
+  const visible = linksVisibles.get(r.id);
+  const ocupado = linksEnCurso.has(r.id);
+  const botones = el('div', null, 'fila-botones');
+  if (visible) {
+    caja.appendChild(el('p',
+      `Es solo para ${r.repartidor} y solo para esta ruta. Sirve hasta las ${visible.vence}.`));
+    const campo = el('input');
+    campo.type = 'text';
+    campo.readOnly = true;
+    campo.value = visible.url;
+    campo.setAttribute('aria-label', `Link de ${r.repartidor}`);
+    campo.addEventListener('focus', () => campo.select());
+    caja.appendChild(campo);
+    const wa = el('a', 'Mandar por WhatsApp', 'boton wa');
+    wa.href = visible.whatsapp_url;
+    wa.target = '_blank';
+    wa.rel = 'noopener noreferrer';
+    botones.appendChild(wa);
+    botones.appendChild(boton('Copiar link', '', () => copiarLink(r, visible.url, campo), ocupado));
+    botones.appendChild(boton('Ocultar', 'chico', () => {
+      linksVisibles.delete(r.id); mensajesLink.delete(r.id); dibujar(ultimosDatos);
+    }, ocupado));
+    caja.appendChild(botones);
+    caja.appendChild(el('p',
+      `En WhatsApp elegí el chat de ${r.repartidor} y apretá Enviar.`, 'nota'));
+  } else if (L.activo) {
+    caja.appendChild(el('p', `✔ Ya tiene link (creado a las ${L.creado}).`, 'listo'));
+    botones.appendChild(boton('Ver el link para copiar o mandar', 'principal',
+      () => verLink(r), ocupado));
+    caja.appendChild(botones);
+  } else if (L.se_puede_crear) {
+    caja.appendChild(el('p', 'Todavía no tiene link.'));
+    botones.appendChild(boton(`Crear link para ${r.repartidor}`, 'principal',
+      () => crearLink(r, false), ocupado));
+    caja.appendChild(botones);
+  } else {
+    caja.appendChild(el('p', 'Esta ruta es de un día que ya pasó: su link ya no sirve.', 'nota'));
+  }
+  if (L.activo) {
+    const extra = el('div', null, 'fila-botones');
+    extra.appendChild(el('span', '¿Problemas?', 'nota'));
+    extra.appendChild(boton('Hacer uno nuevo', 'chico', () => crearLink(r, true), ocupado));
+    extra.appendChild(boton('Anular link', 'chico', () => anularLink(r), ocupado));
+    caja.appendChild(extra);
+  }
+  const msj = mensajesLink.get(r.id);
+  if (msj) {
+    const p = el('p', msj[1], 'msj-' + msj[0]);
+    p.setAttribute('role', msj[0] === 'error' ? 'alert' : 'status');
+    caja.appendChild(p);
+  }
+  if (ocupado) caja.appendChild(el('p', 'Un momento…', 'nota'));
+  return caja;
+}
 function mostrarAviso(id, texto) {
   ['aviso-whatsapp', 'resultado-whatsapp'].forEach((x) => { $(x).hidden = true; });
   if (!texto) return;
@@ -416,6 +605,7 @@ function dibujarRuta(r) {
   s.appendChild(el('p', `${r.total} paradas: ${r.resumen}`));
   if (r.salida_automatica) s.appendChild(el('p', 'Salida registrada automáticamente'));
   if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
+  s.appendChild(dibujarLink(r));
   if (r.estado === 'PROGRAMADA') {
     const boton = el('button', 'Salió');
     boton.type = 'button';
@@ -455,6 +645,11 @@ let ultimosDatos = null;
 function dibujar(d) {
   if (!d) return;
   ultimosDatos = d;
+  d.rutas.forEach((r) => {
+    // Si el link se anuló o se cambió desde otra pestaña, no se sigue mostrando el viejo.
+    const visible = linksVisibles.get(r.id);
+    if (visible && (!r.link.activo || visible.creado !== r.link.creado)) linksVisibles.delete(r.id);
+  });
   const caja = $('rutas');
   caja.replaceChildren();
   if (!d.rutas.length) {

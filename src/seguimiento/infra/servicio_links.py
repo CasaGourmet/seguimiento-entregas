@@ -1,4 +1,4 @@
-"""Links de acceso del repartidor: crear, regenerar y validar (HU-06; SRS RN-15, CU-06).
+"""Links de acceso del repartidor: crear, regenerar, anular y validar (HU-06; SRS RN-15, CU-06).
 
 Igual que `servicio_recorrido`, NO hace commit: lo confirma quien lo llama.
 """
@@ -53,11 +53,53 @@ def crear_link_repartidor(
     for anterior in anteriores:
         anterior.revocado_en = ahora
     link = LinkAcceso(
-        tipo=TipoLink.REPARTIDOR, token=generar_token(), ruta_id=ruta_id, vence_en=vence_en
+        tipo=TipoLink.REPARTIDOR,
+        token=generar_token(),
+        ruta_id=ruta_id,
+        creado_en=ahora,
+        vence_en=vence_en,
     )
     sesion.add(link)
     sesion.flush()
     return LinkCreado(link=link, reemplazo=bool(anteriores))
+
+
+def link_vigente_de_ruta(sesion: Session, ruta_id: int, ahora: datetime) -> LinkAcceso | None:
+    """El link que hoy sirve para la ruta (el más nuevo), o None si no hay ninguno."""
+    vigentes = _vigentes(sesion, ruta_id, ahora)
+    return max(vigentes, key=lambda x: (x.creado_en, x.id)) if vigentes else None
+
+
+def anular_links_repartidor(sesion: Session, ruta_id: int, ahora: datetime) -> int:
+    """Revoca al instante los links vigentes de la ruta. Devuelve cuántos anuló."""
+    if sesion.get(Ruta, ruta_id) is None:
+        raise LookupError(f"No existe la ruta {ruta_id}")
+    vigentes = _vigentes(sesion, ruta_id, ahora)
+    for link in vigentes:
+        link.revocado_en = ahora
+    sesion.flush()
+    return len(vigentes)
+
+
+def links_vigentes_por_ruta(
+    sesion: Session, ruta_ids: list[int], ahora: datetime
+) -> dict[int, datetime]:
+    """Para el tablero: ruta -> hora de creación de su link vigente. Una sola consulta."""
+    if not ruta_ids:
+        return {}
+    links = sesion.scalars(
+        select(LinkAcceso).where(
+            LinkAcceso.tipo == TipoLink.REPARTIDOR, LinkAcceso.ruta_id.in_(ruta_ids)
+        )
+    )
+    creados: dict[int, datetime] = {}
+    for link in links:
+        if link.ruta_id is None or not link_vigente(link.vence_en, link.revocado_en, ahora):
+            continue
+        anterior = creados.get(link.ruta_id)
+        if anterior is None or link.creado_en > anterior:
+            creados[link.ruta_id] = link.creado_en
+    return creados
 
 
 def buscar_ruta_por_token(sesion: Session, token: str, ahora: datetime) -> Ruta | None:

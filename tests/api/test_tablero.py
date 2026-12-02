@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
+from seguimiento.api.paradas import ahora
 from seguimiento.dominio.entidades import (
     Cobro,
     EstadoParada,
@@ -47,6 +48,7 @@ def cliente(engine: Engine) -> Iterator[TestClient]:
         s.commit()
     app.dependency_overrides[get_session] = sesion
     app.dependency_overrides[reloj] = lambda: AHORA
+    app.dependency_overrides[ahora] = lambda: AHORA  # el del link del repartidor
     yield TestClient(app, base_url="https://testserver", follow_redirects=False)
     app.dependency_overrides.clear()
 
@@ -445,3 +447,86 @@ def test_la_pantalla_ofrece_marcar_el_resto_como_entregado(cliente: TestClient) 
     pagina = cliente.get("/tablero").text
     assert "Marcar el resto como entregado" in pagina
     assert "/cerrar" in pagina
+
+
+# --- Link del repartidor desde el tablero (RF-15, CU-06) ------------------------------------
+
+
+def _ruta_simple(engine: Engine, fecha: date = DIA, repartidor: str = "Repartidor Ficticio") -> int:
+    with Session(engine) as s:
+        ruta = crear_ruta(s, fecha, repartidor, [{}, {}])
+        s.commit()
+        return ruta.id
+
+
+def test_el_tablero_dice_si_la_ruta_tiene_link_sin_mostrar_el_token(
+    cliente: TestClient, engine: Engine
+) -> None:
+    entrar(cliente)
+    ruta_id = _ruta_simple(engine)
+    ruta = cliente.get("/api/panel/tablero").json()["rutas"][0]
+    assert ruta["link"] == {"activo": False, "creado": None, "se_puede_crear": True}
+
+    cabecera = csrf_tablero(cliente)
+    creado = cliente.post(f"/api/rutas/{ruta_id}/link-repartidor", headers=cabecera, json={}).json()
+    token = creado["url"].rsplit("/", 1)[1]
+    r = cliente.get("/api/panel/tablero")
+    assert r.json()["rutas"][0]["link"] == {
+        "activo": True,
+        "creado": "09:30",
+        "se_puede_crear": True,
+    }
+    assert token not in r.text  # el token solo viaja cuando se pide el link
+
+
+def test_link_anulado_deja_de_figurar_como_activo(cliente: TestClient, engine: Engine) -> None:
+    entrar(cliente)
+    ruta_id = _ruta_simple(engine)
+    cabecera = csrf_tablero(cliente)
+    cliente.post(f"/api/rutas/{ruta_id}/link-repartidor", headers=cabecera, json={})
+    r = cliente.post(f"/api/rutas/{ruta_id}/link-repartidor/anular", headers=cabecera)
+    assert r.status_code == 200
+    assert cliente.get("/api/panel/tablero").json()["rutas"][0]["link"]["activo"] is False
+
+
+def test_en_un_dia_que_ya_paso_no_se_ofrece_crear_link(cliente: TestClient, engine: Engine) -> None:
+    entrar(cliente)
+    _ruta_simple(engine, fecha=date(2026, 11, 18))
+    ruta = cliente.get("/api/panel/tablero?fecha=2026-11-18").json()["rutas"][0]
+    assert ruta["link"] == {"activo": False, "creado": None, "se_puede_crear": False}
+    _ruta_simple(engine, fecha=date(2026, 11, 20))  # mañana sí se puede (sirve hasta mañana)
+    ruta = cliente.get("/api/panel/tablero?fecha=2026-11-20").json()["rutas"][0]
+    assert ruta["link"]["se_puede_crear"] is True
+
+
+def test_link_desde_el_panel_exige_sesion_y_proteccion_csrf(
+    cliente: TestClient, engine: Engine
+) -> None:
+    ruta_id = _ruta_simple(engine)
+    url = f"/api/rutas/{ruta_id}/link-repartidor"
+    assert cliente.get(url).status_code == 401
+    assert cliente.post(url, json={}).status_code == 401
+    assert cliente.post(url + "/anular").status_code == 401
+    entrar(cliente)
+    assert cliente.post(url, json={}).status_code == 403  # falta X-CSRF-Token
+    assert cliente.post(url + "/anular").status_code == 403
+    cabecera = csrf_tablero(cliente)
+    assert cliente.post(url, headers=cabecera, json={}).status_code == 201
+    assert cliente.get(url).status_code == 200  # leer no cambia nada: no pide CSRF
+
+
+def test_la_pantalla_ofrece_crear_copiar_mandar_y_anular_el_link(cliente: TestClient) -> None:
+    entrar(cliente)
+    texto = cliente.get("/tablero").text
+    for frase in (
+        "Crear link para",
+        "Mandar por WhatsApp",
+        "Copiar link",
+        "Hacer uno nuevo",
+        "Anular link",
+        "Ver el link para copiar o mandar",
+        "solo para esta ruta",
+        "El que ya le mandaste deja de funcionar",
+    ):
+        assert frase in texto, frase
+    assert "/link-repartidor/anular" in texto

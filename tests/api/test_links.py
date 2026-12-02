@@ -152,3 +152,94 @@ def test_la_61_peticion_en_un_minuto_responde_429(cliente: TestClient) -> None:
     for _ in range(60):
         assert cliente.get("/api/repartidor/" + "z" * 22 + "/ruta").status_code == 404
     assert cliente.get("/api/repartidor/" + "z" * 22 + "/ruta").status_code == 429
+
+
+# --- Link desde el tablero: ver el vigente, anular y datos para mostrar ---------------------
+
+
+def test_el_link_trae_repartidor_hora_de_creacion_y_vencimiento(
+    cliente: TestClient, ruta_id: int
+) -> None:
+    datos = _generar(cliente, ruta_id).json()
+    assert datos["repartidor"] == "Repartidor Uno"
+    assert datos["creado"] == "12:00"  # MEDIODIA en hora argentina
+    assert datos["vence"] == "23:59 del 24/11"
+
+
+def test_ver_el_link_vigente_devuelve_el_mismo_sin_regenerarlo(
+    cliente: TestClient, ruta_id: int
+) -> None:
+    creado = _generar(cliente, ruta_id).json()
+    r = cliente.get(f"/api/rutas/{ruta_id}/link-repartidor")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    visto = r.json()
+    assert visto["url"] == creado["url"]
+    assert visto["texto"] == creado["texto"]
+    assert visto["whatsapp_url"] == creado["whatsapp_url"]
+    assert visto["reemplazo"] is False
+    token = creado["url"].rsplit("/", 1)[1]
+    assert cliente.get(f"/api/repartidor/{token}/ruta").status_code == 200  # sigue sirviendo
+
+
+def test_ver_el_link_sin_link_activo_da_404_sin_link(cliente: TestClient, ruta_id: int) -> None:
+    r = cliente.get(f"/api/rutas/{ruta_id}/link-repartidor")
+    assert r.status_code == 404
+    assert r.json()["detail"]["codigo"] == "SIN_LINK"
+    assert cliente.get("/api/rutas/9999/link-repartidor").status_code == 404
+
+
+def test_ver_el_link_despues_de_regenerar_trae_el_nuevo(
+    cliente: TestClient, ruta_id: int, reloj: dict[str, datetime]
+) -> None:
+    _generar(cliente, ruta_id)
+    reloj["ahora"] += timedelta(minutes=3)
+    nuevo = _generar(cliente, ruta_id, reemplazar=True).json()
+    visto = cliente.get(f"/api/rutas/{ruta_id}/link-repartidor").json()
+    assert visto["url"] == nuevo["url"]
+    assert visto["creado"] == "12:03"
+
+
+def test_ver_el_link_de_un_dia_que_ya_paso_da_404(
+    cliente: TestClient, ruta_id: int, reloj: dict[str, datetime]
+) -> None:
+    _generar(cliente, ruta_id)
+    reloj["ahora"] = datetime(2026, 11, 25, 3, 0, 0, tzinfo=UTC)  # 00:00 ART del día siguiente
+    assert cliente.get(f"/api/rutas/{ruta_id}/link-repartidor").status_code == 404
+
+
+def test_anular_deja_el_link_sin_efecto_y_se_puede_crear_otro(
+    cliente: TestClient, ruta_id: int
+) -> None:
+    token = _generar(cliente, ruta_id).json()["url"].rsplit("/", 1)[1]
+    r = cliente.post(f"/api/rutas/{ruta_id}/link-repartidor/anular")
+    assert r.status_code == 200
+    assert r.json() == {"anulados": 1}
+    assert cliente.get(f"/api/repartidor/{token}/ruta").status_code == 404
+    assert cliente.get(f"/api/rutas/{ruta_id}/link-repartidor").status_code == 404
+    nuevo = _generar(cliente, ruta_id)  # sin pedir reemplazo: ya no hay ninguno activo
+    assert nuevo.status_code == 201
+    assert nuevo.json()["reemplazo"] is False
+
+
+def test_anular_sin_link_activo_da_409_y_ruta_inexistente_404(
+    cliente: TestClient, ruta_id: int
+) -> None:
+    r = cliente.post(f"/api/rutas/{ruta_id}/link-repartidor/anular")
+    assert r.status_code == 409
+    assert r.json()["detail"]["codigo"] == "SIN_LINK"
+    assert cliente.post("/api/rutas/9999/link-repartidor/anular").status_code == 404
+
+
+def test_anular_una_ruta_no_toca_el_link_de_otra(
+    cliente: TestClient, ruta_id: int, engine: Engine
+) -> None:
+    with Session(engine) as s:
+        otra = Ruta(fecha=date(2026, 11, 24), repartidor="Repartidor Dos")
+        s.add(otra)
+        s.commit()
+        otra_id = otra.id
+    token_otra = _generar(cliente, otra_id).json()["url"].rsplit("/", 1)[1]
+    _generar(cliente, ruta_id)
+    assert cliente.post(f"/api/rutas/{ruta_id}/link-repartidor/anular").status_code == 200
+    assert cliente.get(f"/api/repartidor/{token_otra}/ruta").status_code == 200

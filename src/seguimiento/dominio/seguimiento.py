@@ -30,10 +30,9 @@ TEXTO_CLIENTE = {
     EstadoParada.QUITADA: "Hubo un cambio en tu entrega. Te vamos a contactar.",
 }
 
-# CU-18 FA-1: sin ningún otro dato.
-TEXTO_NO_DISPONIBLE = (
-    "Este link ya no está disponible. Si tenés una consulta, escribinos por WhatsApp"
-)
+# CU-18 FA-1: sin ningún otro dato. Es el mismo para un link inexistente, vencido o revocado
+# (RNF-18); la página agrega debajo cómo escribir a Casa Gourmet (UX-03).
+TEXTO_NO_DISPONIBLE = "Este link ya no está disponible."
 
 
 def vencimiento_seguimiento(

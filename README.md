@@ -118,6 +118,7 @@ Sin valores: los reales de producción viven solo en Railway. Los de desarrollo 
 |---|---|---|---|
 | `DATABASE_URL` | Conexión a Postgres. Para la app debe empezar con `postgresql+psycopg://`. | Sí (sin ella la app no arranca) | La arma Railway con la referencia al servicio Postgres |
 | `BASE_PUBLICA` | Dirección pública; con ella se arman los links del repartidor y del cliente. | No (por defecto `http://localhost:8000`) | La dirección `https://…` real |
+| `WHATSAPP_CONSULTAS` | WhatsApp de consultas de Casa Gourmet: el botón «Escribinos por WhatsApp» de la página del cliente. Acepta cualquier formato de teléfono argentino. | No (sin él, la página pide responder el mensaje donde llegó el link) | El número de consultas de Casa Gourmet |
 | `PROXIES_DE_CONFIANZA` | Cuántos proxies propios hay delante (para la IP real, el tope de intentos y la redirección a https). | No (por defecto 0) | `1` |
 | `COOKIE_SEGURO` | La cookie de sesión viaja solo por https. | No (por defecto `true`) | **No se define** |
 | `FORZAR_HTTPS` | Redirige http a https y manda HSTS. Solo actúa con proxy delante y `BASE_PUBLICA` en https. | No (por defecto `true`) | No se define |

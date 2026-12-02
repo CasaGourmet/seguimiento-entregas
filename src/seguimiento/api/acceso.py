@@ -76,7 +76,7 @@ def exigir_sesion_api(
 
 
 _NAVEGACION_ALERTAS = """<nav aria-label="Alertas del panel">
-<a href="/alertas">Alertas <span id="contador-alertas" aria-live="polite">—</span></a>
+<a href="/alertas">Alertas: <span id="contador-alertas" aria-live="polite">consultando…</span></a>
 </nav>
 <script>
 (() => {
@@ -84,9 +84,14 @@ _NAVEGACION_ALERTAS = """<nav aria-label="Alertas del panel">
   async function actualizar() {
     try {
       const r = await fetch('/api/panel/alertas/contador', { cache: 'no-store' });
-      contador.textContent = r.ok ? String((await r.json()).total) : '—';
+      if (!r.ok) throw new Error();
+      const total = (await r.json()).total;
+      contador.textContent = total === 0 ? 'ninguna pendiente'
+        : total === 1 ? '1 pendiente' : total + ' pendientes';
+      contador.className = total === 0 ? '' : 'hay';
     } catch {
-      contador.textContent = '—';
+      contador.textContent = 'no se pudo consultar';
+      contador.className = '';
     }
   }
   actualizar();
@@ -104,7 +109,18 @@ def _pagina(titulo: str, cuerpo: str, extra_head: str = "", *, panel: bool = Fal
 <title>{escape(titulo)}</title>{extra_head}
 <style>body{{font:16px system-ui,sans-serif;max-width:24rem;margin:3rem auto;padding:0 1rem}}
 label{{display:block;margin:.8rem 0 .2rem}}input{{width:100%;padding:.5rem;font-size:1rem}}
-button{{margin-top:1rem;padding:.6rem 1rem;font-size:1rem}}.error{{color:#b00020}}</style>
+button{{margin-top:1rem;padding:.6rem 1rem;font-size:1rem;cursor:pointer}}
+button:disabled{{opacity:.55;cursor:not-allowed}}
+:focus-visible{{outline:3px solid #0b57d0;outline-offset:2px}}
+nav{{margin:0 0 1rem;padding:.4rem .6rem;background:#f1f1f1;border-radius:4px;font-size:.9rem}}
+nav .hay{{font-weight:700;color:#8a2f00}}
+.error{{color:#b00020}}
+.accion-principal{{display:block;padding:.8rem 1rem;background:#0b57d0;color:#fff;border-radius:4px;
+text-align:center;font-weight:600;text-decoration:none}}
+.tareas{{list-style:none;margin:.4rem 0 1.2rem;padding:0}}
+.tareas a{{display:block;padding:.55rem 0;border-top:1px solid #ddd}}
+.sutil{{margin:1.2rem 0 .2rem;color:#555;font-size:.9rem}}
+</style>
   </head><body>{navegacion}{cuerpo}</body></html>"""
     respuesta = HTMLResponse(html)
     respuesta.headers["Cache-Control"] = "no-store"
@@ -183,10 +199,13 @@ def portada(sesion: SesionDep, ahora: RelojDep, token: TokenDep = None) -> Respo
         "Panel - Casa Gourmet",
         f"""<h1>Casa Gourmet</h1>
 <p>Hola, {escape(usuario.username)}.</p>
-<p><a href="/tablero">Tablero del día</a></p>
-<p><a href="/buscar">Buscar un pedido</a></p>
-<p><a href="/cobros">Cobros en efectivo</a></p>
-<p><a href="/importar">Importar hoja de ruta</a></p>
+<p><a class="accion-principal" href="/tablero">Ir al tablero del día</a></p>
+<p class="sutil">Otras tareas</p>
+<ul class="tareas">
+<li><a href="/buscar">Buscar un pedido</a></li>
+<li><a href="/cobros">Cobros en efectivo</a></li>
+<li><a href="/importar">Importar hoja de ruta</a></li>
+</ul>
 <form method="post" action="/logout">
 <input type="hidden" name="csrf" value="{escape(fila.csrf)}">
 <button type="submit">Cerrar sesión</button>

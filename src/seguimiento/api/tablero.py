@@ -182,46 +182,68 @@ _PAGINA = """<h1>Tablero del día</h1>
 <a href="/cobros">Cobros en efectivo</a></p>
 <div class="barra">
 <label for="fecha">Fecha</label>
-<input id="fecha" type="date" aria-label="Fecha del tablero">
+<input id="fecha" type="date">
 <button id="hoy" type="button">Hoy</button>
+<button id="actualizar" type="button">Actualizar ahora</button>
 <span id="estado" role="status" aria-live="polite"></span>
 </div>
-<div id="aviso-error" class="error" hidden></div>
-<div id="aviso-salida" class="error" role="alert" hidden></div>
-<div id="aviso-cierre" class="error" role="alert" hidden></div>
-<div id="resultado-cierre" class="ok" role="status" hidden></div>
-<div id="aviso-whatsapp" class="error" role="alert" hidden></div>
-<div id="resultado-whatsapp" class="ok" role="status" hidden></div>
-<div id="rutas"></div>
+<div class="fijo">
+<div id="aviso-error" class="caja error" role="alert" hidden>
+<span id="aviso-error-texto"></span>
+<button id="reintentar" type="button">Reintentar</button>
+</div>
+<div id="aviso-fecha" class="caja info" hidden></div>
+<div id="mensaje" class="caja" aria-live="polite" hidden>
+<span id="mensaje-texto"></span><span id="mensaje-extra"></span>
+<button id="mensaje-cerrar" type="button">Cerrar aviso</button>
+</div>
+</div>
+<div id="rutas"><p class="vacio">Cargando tablero…</p></div>
 <style>
 body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
-.barra{display:flex;gap:.6rem;align-items:center;margin:.5rem 0}
+.barra{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .barra label{margin:0}.barra input{width:auto;padding:.3rem}
 .barra button{margin:0;padding:.35rem .8rem}
 #estado{color:#555;font-size:.85rem}
+.fijo{position:sticky;top:0;z-index:10;background:#fff;padding-top:.2rem}
+.caja{margin:.3rem 0;padding:.5rem .7rem;border:1px solid #ccc;border-radius:4px;
+  display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.caja button{margin:0 0 0 auto;padding:.3rem .8rem}
+.caja.error{border-color:#b00020;background:#fdf1f2;color:#7a0016}
+.caja.ok{border-color:#1b6e2f;background:#f3faf5;color:#14532b}
+.caja.info{border-color:#8a5a00;background:#fff8e6;color:#5c3c00}
+.caja[hidden]{display:none}
 section{margin:.8rem 0;border:1px solid #ccc;border-radius:4px}
-section h2{margin:0;padding:.4rem .6rem;background:#f1f1f1;font-size:1.05rem}
+.ruta-cab{display:flex;gap:.8rem;align-items:center;padding:.4rem .6rem;background:#f1f1f1}
+.ruta-cab h2{margin:0;font-size:1.1rem}
+.estado-ruta{padding:.1rem .6rem;border-radius:1rem;font-size:.85rem;font-weight:600;
+  border:1px solid currentColor}
+.r-PROGRAMADA{color:#5c3c00}.r-EN_CAMINO{color:#0b57d0}.r-CERRADA{color:#14532b}
 section p{margin:.3rem .6rem}
-section button{margin:.3rem .6rem;padding:.35rem .8rem}
+.acciones{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.4rem .6rem}
+.ayuda{color:#555;font-size:.85rem}
+section button{margin:0;padding:.4rem .9rem;font-size:.9rem;min-height:2.25rem}
+button.primario{background:#0b57d0;color:#fff;border:1px solid #0b57d0;border-radius:4px}
+button.cuidado{background:#fff;color:#8a2f00;border:2px solid #8a2f00;border-radius:4px}
 table{border-collapse:collapse;width:100%;font-size:.88rem}
 th,td{border-top:1px solid #ddd;padding:.2rem .45rem;text-align:left;white-space:nowrap}
 th{background:#fafafa}
 .e-ENTREGADA{color:#1b6e2f}.e-NO_ENTREGADA{color:#b00020;font-weight:600}
-.e-LLEGANDO{color:#0b57d0;font-weight:600}.e-QUITADA{color:#888;text-decoration:line-through}
-.a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#888}.a-ENVIADO{color:#1b6e2f}
-.ok{color:#1b6e2f;margin:.4rem 0}
+.e-LLEGANDO{color:#0b57d0;font-weight:600}.e-QUITADA{color:#595959;text-decoration:line-through}
+.a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#595959}.a-ENVIADO{color:#1b6e2f}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
 .avisos{margin:.3rem .6rem .6rem;padding:.4rem .6rem;border:1px solid #b7d7c0;border-radius:4px;
   background:#f3faf5}
 .avisos h3{margin:0 0 .3rem;font-size:.95rem}
 .avisos ol{margin:0;padding-left:0;list-style:none}
-.avisos li{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.2rem 0;
+.avisos li{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.3rem 0;
   border-top:1px solid #dcebe0}
 .avisos li:first-child{border-top:0}
-.avisos button,td button{margin:0;padding:.15rem .55rem;font-size:.82rem}
+.avisos button,td button{margin:0;padding:.3rem .8rem;font-size:.88rem;min-height:2.25rem}
 .avisos .enviar{background:#1b6e2f;color:#fff;border:1px solid #1b6e2f;border-radius:3px}
 .avisos .franja{color:#555}
-td .a-txt{margin-right:.4rem}
+td .a-txt{margin-right:.5rem}
+td .a-botones{display:inline-flex;gap:.5rem}
 .link{margin:.3rem .6rem .6rem;padding:.5rem .7rem;border:1px solid #b9cdf0;border-radius:4px;
   background:#f4f8ff}
 .link h3{margin:0 0 .3rem;font-size:.95rem}
@@ -229,7 +251,7 @@ td .a-txt{margin-right:.4rem}
 .link .fila-botones{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.35rem 0}
 .link button,.link a.boton{margin:0;padding:.4rem .9rem;font-size:.9rem;border-radius:3px;
   border:1px solid #999;background:#fff;color:#222;cursor:pointer;text-decoration:none}
-.link .principal{background:#0b57d0;color:#fff;border-color:#0b57d0;font-weight:600}
+.link .primario{background:#0b57d0;color:#fff;border-color:#0b57d0;font-weight:600}
 .link a.wa{background:#1b6e2f;color:#fff;border-color:#1b6e2f;font-weight:600}
 .link .chico{font-size:.82rem;padding:.2rem .6rem}
 .link input{width:100%;max-width:38rem;font-family:monospace;font-size:.85rem;padding:.3rem}
@@ -241,9 +263,12 @@ td .a-txt{margin-right:.4rem}
 const $ = (id) => document.getElementById(id);
 const hoy = document.body.dataset.hoy;
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
-const salidasPendientes = new Set();
-const cierresPendientes = new Set();
-const avisosEnCurso = new Set();
+// Acciones en curso (salida-ID, cierre-ID, aviso-ID): los botones se ven ocupados y no se repiten.
+const enCurso = new Set();
+let ultimosDatos = null;
+let ultimaFirma = '';
+let ultimaBuena = null;
+let ultimaCarga = 0;
 // Link del repartidor. El tablero solo dice si hay link activo; el link (con su token) se pide
 // aparte y queda en memoria de esta pestaña mientras se lo copia o se lo manda.
 const linksVisibles = new Map();
@@ -372,12 +397,12 @@ function dibujarLink(r) {
       `En WhatsApp elegí el chat de ${r.repartidor} y apretá Enviar.`, 'nota'));
   } else if (L.activo) {
     caja.appendChild(el('p', `✔ Ya tiene link (creado a las ${L.creado}).`, 'listo'));
-    botones.appendChild(boton('Ver el link para copiar o mandar', 'principal',
+    botones.appendChild(boton('Ver el link para copiar o mandar', 'primario',
       () => verLink(r), ocupado));
     caja.appendChild(botones);
   } else if (L.se_puede_crear) {
     caja.appendChild(el('p', 'Todavía no tiene link.'));
-    botones.appendChild(boton(`Crear link para ${r.repartidor}`, 'principal',
+    botones.appendChild(boton(`Crear link para ${r.repartidor}`, 'primario',
       () => crearLink(r, false), ocupado));
     caja.appendChild(botones);
   } else {
@@ -399,11 +424,27 @@ function dibujarLink(r) {
   if (ocupado) caja.appendChild(el('p', 'Un momento…', 'nota'));
   return caja;
 }
-function mostrarAviso(id, texto) {
-  ['aviso-whatsapp', 'resultado-whatsapp'].forEach((x) => { $(x).hidden = true; });
-  if (!texto) return;
-  $(id).textContent = texto;
-  $(id).hidden = false;
+function el(tag, texto, clase) {
+  const e = document.createElement(tag);
+  if (texto !== undefined && texto !== null) e.textContent = texto;
+  if (clase) e.className = clase;
+  return e;
+}
+function mostrarMensaje(tipo, texto, extra) {
+  const m = $('mensaje');
+  m.className = 'caja ' + tipo;
+  m.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+  $('mensaje-texto').textContent = texto;
+  $('mensaje-extra').replaceChildren();
+  if (extra) $('mensaje-extra').appendChild(extra);
+  m.hidden = false;
+}
+function limpiarMensaje() { $('mensaje').hidden = true; }
+function confirmar(texto) {
+  // Si se está mirando otro día, la confirmación lo dice: es el error más fácil de cometer.
+  const otro = ultimosDatos && !ultimosDatos.es_hoy
+    ? `ATENCIÓN: estás viendo el ${ultimosDatos.fecha_texto}, que no es hoy.\\n\\n` : '';
+  return window.confirm(otro + texto);
 }
 async function detalle(respuesta, porDefecto) {
   try { const d = await respuesta.json(); return d.detail || porDefecto; }
@@ -413,8 +454,10 @@ async function enviarAviso(p) {
   // La pestaña se abre ya, dentro del clic: si se abre después de esperar al servidor, el
   // navegador la bloquea. Cuando llega el link de WhatsApp, se la manda ahí.
   const ventana = window.open('', '_blank');
-  avisosEnCurso.add(p.id);
-  mostrarAviso();
+  const clave = `aviso-${p.id}`;
+  const cliente = p.cliente || 'el cliente';
+  enCurso.add(clave);
+  limpiarMensaje();
   dibujar(ultimosDatos);
   try {
     const r = await fetch(`/api/panel/avisos/paradas/${p.id}/enviar`, {
@@ -423,29 +466,32 @@ async function enviarAviso(p) {
     if (r.status === 401) { if (ventana) ventana.close(); location.href = '/login'; return; }
     if (!r.ok) {
       if (ventana) ventana.close();
-      const porDefecto = 'No se pudo preparar el aviso. Probá de nuevo.';
-      mostrarAviso('aviso-whatsapp', r.status === 409 ? await detalle(r, porDefecto) : porDefecto);
+      mostrarMensaje('error', r.status === 409
+        ? await detalle(r, 'Este aviso ya no se puede enviar. La pantalla se actualizó.')
+        : `No se pudo preparar el aviso para ${cliente}. Mirá la columna Aviso: si figura ` +
+          'como enviado, no hace falta repetirlo; si sigue pendiente, probá de nuevo.');
       return;
     }
     const d = await r.json();
     if (ventana) {
       ventana.opener = null;
       ventana.location.href = d.url_whatsapp;
-      mostrarAviso('resultado-whatsapp',
-        `Se abrió WhatsApp para ${p.cliente || 'el cliente'}: apretá Enviar en WhatsApp.`);
+      mostrarMensaje('ok',
+        `Se abrió WhatsApp para ${cliente}: falta apretar Enviar en WhatsApp.`);
     } else {
       // El navegador bloqueó la pestaña: se ofrece el link para abrirlo a mano.
-      mostrarAviso('resultado-whatsapp', 'El navegador no dejó abrir WhatsApp. ');
       const a = el('a', 'Abrir WhatsApp');
       a.href = d.url_whatsapp; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      $('resultado-whatsapp').appendChild(a);
+      mostrarMensaje('info', 'El navegador no dejó abrir WhatsApp solo.', a);
     }
   } catch (e) {
     if (ventana) ventana.close();
-    mostrarAviso('aviso-whatsapp',
-      'No se pudo preparar el aviso. Revisá el estado antes de reintentar.');
+    mostrarMensaje('error', `No se pudo preparar el aviso para ${cliente}. Mirá la columna ` +
+      'Aviso: si figura como enviado, no hace falta repetirlo; si sigue pendiente, ' +
+      'probá de nuevo.');
   } finally {
-    avisosEnCurso.delete(p.id);
+    enCurso.delete(clave);
+    dibujar(ultimosDatos);
     await cargar();
   }
 }
@@ -459,8 +505,9 @@ async function cambiarAviso(p, accion) {
     `¿Volver a poner como pendiente el aviso de ${p.cliente || 'esta parada'}? ` +
     'Usalo si el mensaje no llegó a salir.')) return;
   const [metodo, url, cuerpo] = pedidos[accion];
-  avisosEnCurso.add(p.id);
-  mostrarAviso();
+  const clave = `aviso-${p.id}`;
+  enCurso.add(clave);
+  limpiarMensaje();
   dibujar(ultimosDatos);
   try {
     const headers = { 'X-CSRF-Token': csrf };
@@ -469,20 +516,23 @@ async function cambiarAviso(p, accion) {
     const r = await fetch(url, { method: metodo, headers, body });
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) {
-      mostrarAviso('aviso-whatsapp', await detalle(r, 'No se pudo cambiar el aviso.'));
+      mostrarMensaje('error', await detalle(r, 'No se pudo cambiar el aviso. Probá de nuevo.'));
     }
   } catch (e) {
-    mostrarAviso('aviso-whatsapp',
-      'No se pudo cambiar el aviso. Revisá el estado antes de reintentar.');
+    mostrarMensaje('error', 'No se pudo cambiar el aviso. Mirá su estado en la columna Aviso ' +
+      'antes de volver a intentar.');
   } finally {
-    avisosEnCurso.delete(p.id);
+    enCurso.delete(clave);
+    dibujar(ultimosDatos);
     await cargar();
   }
 }
-function boton(texto, clase, alTocar, ocupado) {
+function boton(texto, clase, alTocar, ocupado, clave, etiqueta) {
   const b = el('button', texto, clase);
   b.type = 'button';
   b.disabled = ocupado;
+  if (clave) b.dataset.clave = clave;
+  if (etiqueta) b.setAttribute('aria-label', etiqueta);
   b.addEventListener('click', alTocar);
   return b;
 }
@@ -498,12 +548,15 @@ function dibujarAvisos(r) {
   const lista = el('ol');
   pendientes.forEach((p) => {
     const li = el('li');
+    const quien = p.cliente || 'esta parada';
     li.appendChild(el('strong', `${p.orden}.`));
     li.appendChild(el('span', `${p.cliente || '—'} · ${p.localidad || '—'}`));
     li.appendChild(el('span', p.franja, 'franja'));
-    const ocupado = avisosEnCurso.has(p.id);
-    li.appendChild(boton('Enviar', 'enviar', () => enviarAviso(p), ocupado));
-    li.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado));
+    const ocupado = enCurso.has(`aviso-${p.id}`);
+    li.appendChild(boton('Enviar', 'enviar', () => enviarAviso(p), ocupado,
+      `enviar-${p.id}`, `Enviar aviso a ${quien}`));
+    li.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado,
+      `noavisar-${p.id}`, `No avisar a ${quien}`));
     lista.appendChild(li);
   });
   caja.appendChild(lista);
@@ -513,33 +566,33 @@ function celdaAviso(p) {
   const td = el('td', null, 'a-' + p.aviso);
   td.appendChild(el('span', p.aviso_texto, 'a-txt'));
   const abierta = ['PROGRAMADA', 'EN_CAMINO', 'LLEGANDO'].includes(p.estado);
-  const ocupado = avisosEnCurso.has(p.id);
+  const ocupado = enCurso.has(`aviso-${p.id}`);
+  const quien = p.cliente || 'esta parada';
+  const botones = el('span', null, 'a-botones');
   if (p.aviso === 'ENVIADO') {
-    td.appendChild(boton('Desmarcar', '', () => cambiarAviso(p, 'desmarcar'), ocupado));
+    botones.appendChild(boton('Desmarcar', '', () => cambiarAviso(p, 'desmarcar'), ocupado,
+      `desmarcar-${p.id}`, `Desmarcar el aviso de ${quien}`));
   } else if (p.aviso === 'DESACTIVADO' && abierta) {
-    td.appendChild(boton('Activar', '', () => cambiarAviso(p, 'activar'), ocupado));
+    botones.appendChild(boton('Activar', '', () => cambiarAviso(p, 'activar'), ocupado,
+      `activar-${p.id}`, `Activar el aviso de ${quien}`));
   } else if (p.aviso === 'PENDIENTE' && abierta) {
-    td.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado));
+    botones.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado,
+      `tabla-noavisar-${p.id}`, `No avisar a ${quien}`));
   }
+  if (botones.firstChild) td.appendChild(botones);
   return td;
-}
-function el(tag, texto, clase) {
-  const e = document.createElement(tag);
-  if (texto !== undefined && texto !== null) e.textContent = texto;
-  if (clase) e.className = clase;
-  return e;
 }
 function fila(celdas) {
   const f = el('tr');
   celdas.forEach(([texto, clase]) => f.appendChild(el('td', texto, clase)));
   return f;
 }
-async function marcarSalida(ruta, boton) {
-  if (!window.confirm(`¿Confirmás que salió la ruta de ${ruta.repartidor}?`)) return;
-  const aviso = $('aviso-salida');
-  aviso.hidden = true;
-  salidasPendientes.add(ruta.id);
-  boton.disabled = true;
+async function marcarSalida(ruta) {
+  if (!confirmar(`¿Confirmás que salió la ruta de ${ruta.repartidor}?`)) return;
+  const clave = `salida-${ruta.id}`;
+  limpiarMensaje();
+  enCurso.add(clave);
+  dibujar(ultimosDatos);
   try {
     const respuesta = await fetch(`/api/panel/tablero/rutas/${ruta.id}/salida`, {
       method: 'POST', headers: { 'X-CSRF-Token': csrf },
@@ -548,29 +601,29 @@ async function marcarSalida(ruta, boton) {
     if (!respuesta.ok && respuesta.status !== 409) throw new Error();
     await cargar();
     if (respuesta.status === 409) {
-      aviso.textContent = 'La salida de esta ruta ya estaba registrada.';
-      aviso.hidden = false;
+      mostrarMensaje('error', `La salida de la ruta de ${ruta.repartidor} ya estaba ` +
+        'registrada. Ya se actualizó la pantalla.');
+    } else {
+      mostrarMensaje('ok', `Quedó registrada la salida de la ruta de ${ruta.repartidor}.`);
     }
   } catch (e) {
-    aviso.textContent = 'No se pudo confirmar la salida. Revisá el estado antes de reintentar.';
-    aviso.hidden = false;
+    mostrarMensaje('error', `No se pudo confirmar la salida de la ruta de ${ruta.repartidor}. ` +
+      'Puede que sí haya quedado registrada: tocá «Actualizar ahora» y mirá el estado de la ' +
+      'ruta antes de volver a intentar.');
   } finally {
-    salidasPendientes.delete(ruta.id);
-    const actual = document.querySelector(`button[data-salida-ruta="${ruta.id}"]`);
-    if (actual) actual.disabled = false;
+    enCurso.delete(clave);
+    dibujar(ultimosDatos);
   }
 }
-async function cerrarRuta(ruta, boton) {
+async function cerrarRuta(ruta) {
   const n = ruta.abiertas;
   const que = n === 1 ? 'Queda 1 parada abierta' : `Quedan ${n} paradas abiertas`;
-  if (!window.confirm(`${que} (en camino o llegando) en la ruta de ${ruta.repartidor}. ` +
+  if (!confirmar(`${que} (en camino o llegando) en la ruta de ${ruta.repartidor}. ` +
     '¿Marcar todas como entregadas y cerrar la ruta?')) return;
-  const error = $('aviso-cierre');
-  const resultado = $('resultado-cierre');
-  error.hidden = true;
-  resultado.hidden = true;
-  cierresPendientes.add(ruta.id);
-  boton.disabled = true;
+  const clave = `cierre-${ruta.id}`;
+  limpiarMensaje();
+  enCurso.add(clave);
+  dibujar(ultimosDatos);
   try {
     const respuesta = await fetch(`/api/panel/tablero/rutas/${ruta.id}/cerrar`, {
       method: 'POST', headers: { 'X-CSRF-Token': csrf },
@@ -579,55 +632,55 @@ async function cerrarRuta(ruta, boton) {
     if (!respuesta.ok && respuesta.status !== 409) throw new Error();
     await cargar();
     if (respuesta.status === 409) {
-      error.textContent = 'Ya no quedaba ninguna parada abierta en esa ruta.';
-      error.hidden = false;
+      mostrarMensaje('error', 'Ya no quedaba ninguna parada abierta en la ruta de ' +
+        `${ruta.repartidor}. Ya se actualizó la pantalla.`);
     } else {
       const { cerradas } = await respuesta.json();
-      resultado.textContent = cerradas === 1
+      mostrarMensaje('ok', cerradas === 1
         ? `Se marcó 1 parada como entregada de la ruta de ${ruta.repartidor}.`
-        : `Se marcaron ${cerradas} paradas como entregadas de la ruta de ${ruta.repartidor}.`;
-      resultado.hidden = false;
+        : `Se marcaron ${cerradas} paradas como entregadas de la ruta de ${ruta.repartidor}.`);
     }
   } catch (e) {
-    error.textContent = 'No se pudo cerrar la ruta. Revisá el estado antes de reintentar.';
-    error.hidden = false;
+    mostrarMensaje('error', `No se pudo cerrar la ruta de ${ruta.repartidor}. Puede que haya ` +
+      'quedado cerrada en parte o del todo: tocá «Actualizar ahora» y mirá el estado de las ' +
+      'paradas antes de volver a intentar.');
   } finally {
-    cierresPendientes.delete(ruta.id);
-    const actual = document.querySelector(`button[data-cierre-ruta="${ruta.id}"]`);
-    if (actual) actual.disabled = false;
+    enCurso.delete(clave);
+    dibujar(ultimosDatos);
   }
 }
 function dibujarRuta(r) {
   const s = el('section');
-  const salida = r.salida ? `salida ${r.salida}` : 'sin hora de salida';
-  const lugar = r.lugar_salida ? ` (${r.lugar_salida})` : '';
-  s.appendChild(el('h2', `${r.repartidor} · ${salida}${lugar} · ${r.estado_texto}`));
+  const cab = el('div', null, 'ruta-cab');
+  cab.appendChild(el('h2', r.repartidor));
+  cab.appendChild(el('span', r.estado_texto, 'estado-ruta r-' + r.estado));
+  s.appendChild(cab);
+  const salida = r.salida ? `Salida ${r.salida}` : 'Sin hora de salida';
+  s.appendChild(el('p', salida + (r.lugar_salida ? ` · ${r.lugar_salida}` : '')));
   s.appendChild(el('p', `${r.total} paradas: ${r.resumen}`));
   if (r.salida_automatica) s.appendChild(el('p', 'Salida registrada automáticamente'));
   if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
   s.appendChild(dibujarLink(r));
+  const acciones = el('div', null, 'acciones');
   if (r.estado === 'PROGRAMADA') {
-    const boton = el('button', 'Salió');
-    boton.type = 'button';
-    boton.dataset.salidaRuta = r.id;
-    boton.disabled = salidasPendientes.has(r.id);
-    boton.addEventListener('click', () => marcarSalida(r, boton));
-    s.appendChild(boton);
+    const saliendo = enCurso.has(`salida-${r.id}`);
+    acciones.appendChild(boton(saliendo ? 'Registrando salida…' : 'Marcar que salió la ruta',
+      'primario', () => marcarSalida(r), saliendo, `salida-${r.id}`));
   }
   if (r.abiertas > 0 && r.estado === 'EN_CAMINO') {
-    const boton = el('button', 'Marcar el resto como entregado');
-    boton.type = 'button';
-    boton.dataset.cierreRuta = r.id;
-    boton.disabled = cierresPendientes.has(r.id);
-    boton.addEventListener('click', () => cerrarRuta(r, boton));
-    s.appendChild(boton);
+    const cerrando = enCurso.has(`cierre-${r.id}`);
+    acciones.appendChild(boton(cerrando ? 'Cerrando ruta…' : 'Marcar el resto como entregado',
+      'cuidado', () => cerrarRuta(r), cerrando, `cierre-${r.id}`));
+    acciones.appendChild(el('span',
+      `Pasa las ${r.abiertas} paradas abiertas a Entregada y cierra la ruta.`, 'ayuda'));
   }
+  if (acciones.firstChild) s.appendChild(acciones);
   if (r.estado === 'EN_CAMINO') s.appendChild(dibujarAvisos(r));
   const t = el('table');
-  const cab = el('tr');
+  const encabezado = el('tr');
   ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago / cobro', 'Aviso']
-    .forEach((h) => cab.appendChild(el('th', h)));
-  t.appendChild(cab);
+    .forEach((h) => encabezado.appendChild(el('th', h)));
+  t.appendChild(encabezado);
   r.paradas.forEach((p) => {
     const f = fila([
       [p.orden], [p.hora || '—'], [p.cliente || '—'],
@@ -641,24 +694,42 @@ function dibujarRuta(r) {
   s.appendChild(t);
   return s;
 }
-let ultimosDatos = null;
 function dibujar(d) {
   if (!d) return;
   ultimosDatos = d;
+  $('estado').textContent = `${d.fecha_texto} · actualizado ${d.actualizado}`;
+  const cartel = $('aviso-fecha');
+  cartel.hidden = d.es_hoy;
+  if (!d.es_hoy) {
+    cartel.textContent = `Estás viendo el ${d.fecha_texto}, que no es hoy. Antes de marcar una ` +
+      'salida o cerrar una ruta, revisá que sea el día correcto.';
+  }
   d.rutas.forEach((r) => {
     // Si el link se anuló o se cambió desde otra pestaña, no se sigue mostrando el viejo.
     const visible = linksVisibles.get(r.id);
     if (visible && (!r.link.activo || visible.creado !== r.link.creado)) linksVisibles.delete(r.id);
   });
+  // Si nada cambió, no se redibuja: así la recarga automática no hace perder un clic ni el foco.
+  const firma = JSON.stringify([
+    d.fecha, d.rutas, [...enCurso].sort(), [...linksEnCurso].sort(),
+    [...linksVisibles], [...mensajesLink],
+  ]);
+  if (firma === ultimaFirma) return;
+  ultimaFirma = firma;
+  const activo = document.activeElement;
+  const foco = activo && activo.dataset ? activo.dataset.clave : null;
   const caja = $('rutas');
   caja.replaceChildren();
   if (!d.rutas.length) {
     caja.appendChild(el('p', `No hay rutas para el ${d.fecha_texto}.`, 'vacio'));
   }
   d.rutas.forEach((r) => caja.appendChild(dibujarRuta(r)));
-  $('estado').textContent = `${d.fecha_texto} · actualizado ${d.actualizado}`;
+  if (foco) {
+    const nuevo = [...document.querySelectorAll('button[data-clave]')]
+      .find((b) => b.dataset.clave === foco);
+    if (nuevo && !nuevo.disabled) nuevo.focus();
+  }
 }
-let ultimaCarga = 0;
 async function cargar() {
   const carga = ++ultimaCarga;
   try {
@@ -668,18 +739,28 @@ async function cargar() {
     if (!r.ok) throw new Error(String(r.status));
     const datos = await r.json();
     if (carga !== ultimaCarga) return;
+    ultimaBuena = datos.actualizado;
     dibujar(datos);
     $('aviso-error').hidden = true;
   } catch (e) {
     if (carga !== ultimaCarga) return;
-    $('aviso-error').textContent = 'No se pudo actualizar: se muestra lo último que se recibió.';
+    $('aviso-error-texto').textContent = ultimaBuena
+      ? `No se pudo actualizar el tablero. Lo que ves es de las ${ultimaBuena} y puede estar ` +
+        'desactualizado: no te guíes por esto para marcar nada.'
+      : 'No se pudo cargar el tablero. Revisá la conexión y tocá Reintentar.';
     $('aviso-error').hidden = false;
+    if (!ultimosDatos) {
+      $('rutas').replaceChildren(el('p', 'Todavía no hay datos para mostrar.', 'vacio'));
+    }
   }
 }
 const inicial = new URLSearchParams(location.search).get('fecha');
 $('fecha').value = /^\\d{4}-\\d{2}-\\d{2}$/.test(inicial || '') ? inicial : hoy;
 $('fecha').addEventListener('change', () => { if ($('fecha').value) cargar(); });
 $('hoy').addEventListener('click', () => { $('fecha').value = hoy; cargar(); });
+$('actualizar').addEventListener('click', cargar);
+$('reintentar').addEventListener('click', cargar);
+$('mensaje-cerrar').addEventListener('click', limpiarMensaje);
 cargar();
 setInterval(cargar, 30000);
 </script>"""

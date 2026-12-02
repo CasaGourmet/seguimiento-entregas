@@ -1,12 +1,15 @@
 """HU-03: tablero del día por la API y la pantalla, con sesión real y Postgres real."""
 
 import re
+import shutil
 import statistics
+import subprocess
 import time
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from datetime import time as hora
 from itertools import count
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -530,3 +533,86 @@ def test_la_pantalla_ofrece_crear_copiar_mandar_y_anular_el_link(cliente: TestCl
     ):
         assert frase in texto, frase
     assert "/link-repartidor/anular" in texto
+
+
+# --- UX-01: claridad del panel -------------------------------------------------------------
+
+
+def test_los_botones_dicen_que_hacen_y_se_distinguen(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "Marcar que salió la ruta" in pagina
+    assert "Marcar el resto como entregado" in pagina
+    # La acción masiva se ve distinta de la principal y avisa qué hace.
+    assert "button.primario" in pagina and "button.cuidado" in pagina
+    assert "Pasa las" in pagina and "paradas abiertas a Entregada y cierra la ruta" in pagina
+
+
+def test_la_pantalla_avisa_cuando_no_se_mira_hoy(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert 'id="aviso-fecha"' in pagina
+    assert "que no es hoy" in pagina
+    assert "ATENCIÓN: estás viendo el" in pagina  # también en la confirmación de cada acción
+    assert pagina.count("confirmar(") >= 3  # definición + salida + cierre
+
+
+def test_la_recarga_automatica_no_redibuja_si_nada_cambio(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "firma === ultimaFirma" in pagina
+    assert "dataset.clave" in pagina  # y el foco vuelve al mismo botón si hubo cambios
+    # El estado del link del repartidor también cuenta como "cambio": si no, no se vería.
+    assert "[...linksVisibles]" in pagina and "[...mensajesLink]" in pagina
+
+
+def test_los_mensajes_van_en_un_solo_lugar_y_dicen_que_hacer(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert 'id="mensaje"' in pagina and 'id="mensaje-cerrar"' in pagina
+    for viejo in ("aviso-salida", "aviso-cierre", "resultado-cierre", "aviso-whatsapp"):
+        assert viejo not in pagina
+    assert "Revisá el estado antes de reintentar" not in pagina
+    assert "Actualizar ahora" in pagina and "Reintentar" in pagina
+    assert "puede estar" in pagina and "desactualizado" in pagina
+
+
+def test_la_pantalla_muestra_que_esta_cargando_y_no_usa_grises_de_bajo_contraste(
+    cliente: TestClient,
+) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "Cargando tablero…" in pagina
+    assert "#888" not in pagina  # gris sobre blanco: menos de 4,5:1
+
+
+def test_la_portada_destaca_el_tablero_y_la_barra_de_alertas_se_entiende(
+    cliente: TestClient,
+) -> None:
+    entrar(cliente)
+    portada = cliente.get("/").text
+    assert 'class="accion-principal" href="/tablero"' in portada
+    assert "Ir al tablero del día" in portada
+    for destino in ("/buscar", "/cobros", "/importar"):
+        assert f'href="{destino}"' in portada
+    assert "ninguna pendiente" in portada and "no se pudo consultar" in portada
+    assert 'id="contador-alertas"' in portada
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="falta Node para revisar el JavaScript")
+@pytest.mark.parametrize("ruta", ["/", "/tablero"])
+def test_el_javascript_de_la_pantalla_no_tiene_errores_de_sintaxis(
+    cliente: TestClient, tmp_path: Path, ruta: str
+) -> None:
+    """El script va dentro de un texto de Python: una comilla o una barra mal puesta lo rompe."""
+    entrar(cliente)
+    html = cliente.get(ruta).text
+    scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+    assert scripts
+    for numero, codigo in enumerate(scripts):
+        archivo = tmp_path / f"pantalla{numero}.js"
+        archivo.write_text(codigo, encoding="utf-8")
+        resultado = subprocess.run(
+            ["node", "--check", str(archivo)], capture_output=True, text=True, check=False
+        )
+        assert resultado.returncode == 0, resultado.stderr

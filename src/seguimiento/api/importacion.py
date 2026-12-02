@@ -236,7 +236,6 @@ def _conteos(plan: PlanReimportacion | None) -> dict[str, int]:
 
 
 _PAGINA = """<h1>Importar hoja de ruta</h1>
-<p><a href="/">Volver al panel</a></p>
 <p>Elegí el Excel (.xlsx) de la ruta. Primero se muestra una vista previa y recién después se
 guarda; el archivo no se conserva. Si la ruta ya estaba cargada, se vuelve a importar sin perder
 los estados ya registrados.</p>

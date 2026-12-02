@@ -77,7 +77,6 @@ def post_revisar(evento_id: int, sesion: SesionDep, ahora: RelojDep, usuario: Us
 
 
 _PAGINA = """<h1>Alertas</h1>
-<p><a href="/">Volver al panel</a> · <a href="/tablero">Tablero del día</a></p>
 <p id="mensaje-alertas" role="status"></p>
 <section>
   <h2>No entregados</h2>

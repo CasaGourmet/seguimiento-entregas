@@ -107,8 +107,6 @@ def post_cobro(
 
 
 _PAGINA = """<h1>Resumen de cobros en efectivo</h1>
-<p><a href="/">Volver al panel</a> · <a href="/tablero">Tablero del día</a> ·
-<a href="/buscar">Buscar un pedido</a></p>
 <p><label>Fecha <input type="date" id="fecha"></label></p>
 <p id="mensaje-cobros" role="status"></p>
 <div id="rutas"></div>

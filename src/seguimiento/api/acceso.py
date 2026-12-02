@@ -75,11 +75,21 @@ def exigir_sesion_api(
     return usuario
 
 
-_NAVEGACION_ALERTAS = """<nav aria-label="Alertas del panel">
-<a href="/alertas">Alertas: <span id="contador-alertas" aria-live="polite">consultando…</span></a>
+_NAVEGACION_ALERTAS = """<nav aria-label="Secciones del panel">
+<a href="/">Inicio</a>
+<a href="/tablero">Tablero del día</a>
+<a href="/buscar">Buscar un pedido</a>
+<a href="/cobros">Cobros</a>
+<a href="/importar">Importar hoja</a>
+<a href="/alertas" class="alertas">Alertas:
+<span id="contador-alertas" aria-live="polite">consultando…</span></a>
 </nav>
 <script>
 (() => {
+  // UX-01: la sección en la que se está queda marcada.
+  document.querySelectorAll('nav a').forEach((a) => {
+    if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
+  });
   const contador = document.getElementById('contador-alertas');
   async function actualizar() {
     try {
@@ -108,12 +118,20 @@ def _pagina(titulo: str, cuerpo: str, extra_head: str = "", *, panel: bool = Fal
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(titulo)}</title>{extra_head}
 <style>body{{font:16px system-ui,sans-serif;max-width:24rem;margin:3rem auto;padding:0 1rem}}
-label{{display:block;margin:.8rem 0 .2rem}}input{{width:100%;padding:.5rem;font-size:1rem}}
+label{{display:block;margin:.8rem 0 .2rem}}
+input{{width:100%;padding:.5rem;font-size:1rem;box-sizing:border-box}}
 button{{margin-top:1rem;padding:.6rem 1rem;font-size:1rem;cursor:pointer}}
 button:disabled{{opacity:.55;cursor:not-allowed}}
 :focus-visible{{outline:3px solid #0b57d0;outline-offset:2px}}
-nav{{margin:0 0 1rem;padding:.4rem .6rem;background:#f1f1f1;border-radius:4px;font-size:.9rem}}
-nav .hay{{font-weight:700;color:#8a2f00}}
+nav{{display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;align-items:center;margin:0 0 1rem;
+padding:.45rem .7rem;background:#f1f1f1;border-radius:4px;font-size:.9rem}}
+nav a[aria-current]{{color:#111;font-weight:700;text-decoration:none}}
+nav .alertas{{margin-left:auto}}nav .hay{{font-weight:700;color:#8a2f00}}
+.ingreso button{{width:100%;background:#0b57d0;color:#fff;border:1px solid #0b57d0;
+border-radius:4px;font-weight:600}}
+.ingreso .error{{padding:.5rem .7rem;border:1px solid #b00020;border-radius:4px;
+background:#fdf1f2}}
+.bajada{{color:#555;margin-top:-.4rem}}
 .error{{color:#b00020}}
 .accion-principal{{display:block;padding:.8rem 1rem;background:#0b57d0;color:#fff;border-radius:4px;
 text-align:center;font-weight:600;text-decoration:none}}
@@ -131,7 +149,8 @@ def _formulario_login(csrf: str, error: str | None = None, estado: int = 200) ->
     aviso = f'<p class="error" role="alert">{escape(error)}</p>' if error else ""
     respuesta = _pagina(
         "Ingresar - Casa Gourmet",
-        f"""<h1>Casa Gourmet</h1>{aviso}
+        f"""<div class="ingreso"><h1>Casa Gourmet</h1>
+<p class="bajada">Panel de seguimiento de entregas</p>{aviso}
 <form method="post" action="/login">
 <input type="hidden" name="csrf" value="{escape(csrf)}">
 <label for="usuario">Usuario</label>
@@ -139,7 +158,7 @@ def _formulario_login(csrf: str, error: str | None = None, estado: int = 200) ->
 <label for="clave">Contraseña</label>
 <input id="clave" name="clave" type="password" autocomplete="current-password" required>
 <button type="submit">Ingresar</button>
-</form>""",
+</form></div>""",
     )
     respuesta.status_code = estado
     respuesta.set_cookie(

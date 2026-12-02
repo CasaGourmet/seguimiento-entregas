@@ -178,8 +178,6 @@ def post_cerrar(
 
 
 _PAGINA = """<h1>Tablero del día</h1>
-<p><a href="/">Volver al panel</a> · <a href="/buscar">Buscar un pedido</a> ·
-<a href="/cobros">Cobros en efectivo</a></p>
 <div class="barra">
 <label for="fecha">Fecha</label>
 <input id="fecha" type="date">
@@ -225,11 +223,22 @@ section p{margin:.3rem .6rem}
 section button{margin:0;padding:.4rem .9rem;font-size:.9rem;min-height:2.25rem}
 button.primario{background:#0b57d0;color:#fff;border:1px solid #0b57d0;border-radius:4px}
 button.cuidado{background:#fff;color:#8a2f00;border:2px solid #8a2f00;border-radius:4px}
+.tabla{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:.88rem}
 th,td{border-top:1px solid #ddd;padding:.2rem .45rem;text-align:left;white-space:nowrap}
 th{background:#fafafa}
-.e-ENTREGADA{color:#1b6e2f}.e-NO_ENTREGADA{color:#b00020;font-weight:600}
-.e-LLEGANDO{color:#0b57d0;font-weight:600}.e-QUITADA{color:#595959;text-decoration:line-through}
+.etiqueta{display:inline-block;padding:0 .5rem;border:1px solid currentColor;border-radius:1rem;
+  font-size:.82rem;font-weight:600;white-space:nowrap}
+.e-PROGRAMADA{color:#4a4a4a}.e-EN_CAMINO{color:#3b3b8f}
+.e-ENTREGADA{color:#1b6e2f}.e-NO_ENTREGADA{color:#b00020}
+.e-LLEGANDO{color:#0b57d0}.e-QUITADA{color:#595959;text-decoration:line-through}
+@media (max-width:640px){
+  .tabla table,.tabla tbody,.tabla tr,.tabla td{display:block}
+  .tabla tr.cabecera{display:none}
+  .tabla tr{border-top:1px solid #ccc;padding:.3rem 0}
+  .tabla td{border:0;white-space:normal;display:flex;gap:.6rem;padding:.15rem .45rem}
+  .tabla td::before{content:attr(data-label);flex:0 0 6.5rem;color:#555}
+}
 .a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#595959}.a-ENVIADO{color:#1b6e2f}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
 .avisos{margin:.3rem .6rem .6rem;padding:.4rem .6rem;border:1px solid #b7d7c0;border-radius:4px;
@@ -575,16 +584,31 @@ function celdaAviso(p) {
   } else if (p.aviso === 'DESACTIVADO' && abierta) {
     botones.appendChild(boton('Activar', '', () => cambiarAviso(p, 'activar'), ocupado,
       `activar-${p.id}`, `Activar el aviso de ${quien}`));
-  } else if (p.aviso === 'PENDIENTE' && abierta) {
-    botones.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado,
-      `tabla-noavisar-${p.id}`, `No avisar a ${quien}`));
   }
+  // Los pendientes se mandan o se descartan desde "Avisos pendientes": acá no se repite.
   if (botones.firstChild) td.appendChild(botones);
+  return td;
+}
+const COLUMNAS = ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso'];
+const SIMBOLO = {
+  PROGRAMADA: '○', EN_CAMINO: '→', LLEGANDO: '●', ENTREGADA: '✓', NO_ENTREGADA: '✕',
+  QUITADA: '⊘',
+};
+function celdaEstado(p) {
+  const td = el('td');
+  const etiqueta = el('span', null, 'etiqueta e-' + p.estado);
+  const simbolo = el('span', (SIMBOLO[p.estado] || '') + ' ');
+  simbolo.setAttribute('aria-hidden', 'true');
+  etiqueta.appendChild(simbolo);
+  etiqueta.appendChild(document.createTextNode(p.estado_texto));
+  td.appendChild(etiqueta);
+  if (p.reprogramado) td.appendChild(document.createTextNode(' (reprogramada)'));
   return td;
 }
 function fila(celdas) {
   const f = el('tr');
-  celdas.forEach(([texto, clase]) => f.appendChild(el('td', texto, clase)));
+  celdas.forEach((c) => f.appendChild(Array.isArray(c) ? el('td', c[0], c[1]) : c));
+  [...f.children].forEach((td, i) => { td.dataset.label = COLUMNAS[i]; });
   return f;
 }
 async function marcarSalida(ruta) {
@@ -677,21 +701,18 @@ function dibujarRuta(r) {
   if (acciones.firstChild) s.appendChild(acciones);
   if (r.estado === 'EN_CAMINO') s.appendChild(dibujarAvisos(r));
   const t = el('table');
-  const encabezado = el('tr');
-  ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago / cobro', 'Aviso']
-    .forEach((h) => encabezado.appendChild(el('th', h)));
+  const encabezado = el('tr', null, 'cabecera');
+  COLUMNAS.forEach((h) => encabezado.appendChild(el('th', h)));
   t.appendChild(encabezado);
   r.paradas.forEach((p) => {
-    const f = fila([
-      [p.orden], [p.hora || '—'], [p.cliente || '—'],
-      [p.localidad || '—'],
-      [p.estado_texto + (p.reprogramado ? ' (reprogramada)' : ''), 'e-' + p.estado],
-      [p.pago],
-    ]);
-    f.appendChild(celdaAviso(p));
-    t.appendChild(f);
+    t.appendChild(fila([
+      [p.orden], [p.hora || '—'], [p.cliente || '—'], [p.localidad || '—'],
+      celdaEstado(p), [p.pago], celdaAviso(p),
+    ]));
   });
-  s.appendChild(t);
+  const envoltura = el('div', null, 'tabla');
+  envoltura.appendChild(t);
+  s.appendChild(envoltura);
   return s;
 }
 function dibujar(d) {

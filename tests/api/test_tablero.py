@@ -616,3 +616,51 @@ def test_el_javascript_de_la_pantalla_no_tiene_errores_de_sintaxis(
             ["node", "--check", str(archivo)], capture_output=True, text=True, check=False
         )
         assert resultado.returncode == 0, resultado.stderr
+
+
+# --- UX-01, segunda parte (paquete C) -------------------------------------------------------
+
+_SECCIONES = ("/", "/tablero", "/buscar", "/cobros", "/importar", "/alertas")
+
+
+@pytest.mark.parametrize("ruta", _SECCIONES)
+def test_todas_las_pantallas_del_panel_tienen_la_misma_navegacion(
+    cliente: TestClient, ruta: str
+) -> None:
+    entrar(cliente)
+    pagina = cliente.get(ruta).text
+    assert '<nav aria-label="Secciones del panel">' in pagina
+    for destino in _SECCIONES:
+        assert f'<a href="{destino}"' in pagina, destino
+    assert 'id="contador-alertas"' in pagina
+    assert "aria-current" in pagina  # la sección actual queda marcada
+    assert "Volver al panel" not in pagina  # ya no hay una línea de links propia por pantalla
+
+
+def test_el_estado_de_cada_parada_es_una_etiqueta_con_simbolo(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "function celdaEstado" in pagina and "'etiqueta e-'" in pagina
+    assert "aria-hidden" in pagina  # el símbolo no se lee dos veces con lector de pantalla
+    assert "Pago y cobro" in pagina and "Pago / cobro" not in pagina
+
+
+def test_los_avisos_pendientes_se_manejan_en_un_solo_lugar(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "tabla-noavisar" not in pagina  # la tabla ya no repite "No avisar"
+    assert "Avisos pendientes" in pagina and "No avisar" in pagina
+
+
+def test_la_tabla_se_lee_en_el_celular(cliente: TestClient) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert "@media (max-width:640px)" in pagina
+    assert "content:attr(data-label)" in pagina and "td.dataset.label" in pagina
+
+
+def test_el_login_tiene_jerarquia_y_no_cambia_el_aviso_de_seguridad(cliente: TestClient) -> None:
+    pagina = cliente.get("/login").text
+    assert 'class="ingreso"' in pagina and "Panel de seguimiento de entregas" in pagina
+    r = cliente.post("/login", data={"usuario": "x", "clave": "y", "csrf": "z"})
+    assert r.status_code == 403  # sin la cookie CSRF sigue rechazando igual que antes

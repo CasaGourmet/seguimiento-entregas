@@ -111,7 +111,6 @@ def get_detalle(parada_id: int, sesion: SesionDep, response: Response) -> dict[s
 
 
 _PAGINA = """<h1>Buscar un pedido</h1>
-<p><a href="/">Volver al panel</a> · <a href="/tablero">Tablero del día</a></p>
 <form id="form" role="search">
 <label for="q">Nombre, teléfono o comprobante</label>
 <div class="barra">

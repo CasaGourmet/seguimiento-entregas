@@ -11,6 +11,7 @@ from datetime import time
 
 from seguimiento.dominio.entidades import EstadoParada, FormaPago
 from seguimiento.dominio.hoja_ruta import ParadaLeida
+from seguimiento.dominio.tipo_cliente import TipoCliente
 
 _CERRADAS = (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
 
@@ -24,6 +25,7 @@ CAMPOS = (
     "cliente",
     "localidad",
     "forma_pago",
+    "tipo_cliente",
 )
 
 # Las paradas que ya no están y no se tocan se "estacionan" lejos de los órdenes de la hoja.
@@ -45,6 +47,7 @@ class ParadaGuardada:
     telefono: str | None
     comentario: str | None
     forma_pago: FormaPago
+    tipo_cliente: TipoCliente | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +98,7 @@ def campos_distintos(guardada: ParadaGuardada, hoja: ParadaLeida) -> tuple[str, 
         "cliente": _vacio_a_none(hoja.cliente),
         "localidad": _vacio_a_none(hoja.localidad),
         "forma_pago": hoja.forma_pago,
+        "tipo_cliente": hoja.tipo_cliente,
     }
     actuales = {
         "orden": guardada.orden,
@@ -105,6 +109,7 @@ def campos_distintos(guardada: ParadaGuardada, hoja: ParadaLeida) -> tuple[str, 
         "cliente": _vacio_a_none(guardada.cliente),
         "localidad": _vacio_a_none(guardada.localidad),
         "forma_pago": guardada.forma_pago,
+        "tipo_cliente": guardada.tipo_cliente,
     }
     return tuple(c for c in CAMPOS if actuales[c] != nuevos[c])
 

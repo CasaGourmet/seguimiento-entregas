@@ -31,6 +31,7 @@ from seguimiento.dominio.hoja_ruta import (
     leer_hoja_de_ruta,
 )
 from seguimiento.dominio.reimportacion import PlanReimportacion
+from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.lector_excel import TAMANO_MAXIMO, ArchivoInvalido, leer_solapas
 from seguimiento.infra.modelos import Usuario
 from seguimiento.infra.servicio_importacion import (
@@ -58,6 +59,7 @@ _CAMPOS = {
     "cliente": "cliente",
     "localidad": "localidad",
     "forma_pago": "forma de pago",
+    "tipo_cliente": "tipo de cliente",
 }
 
 _FORMA_PAGO = {
@@ -98,6 +100,17 @@ def _reimportacion_a_json(plan: PlanReimportacion | None) -> dict[str, Any] | No
     }
 
 
+def _avisos_a_json(ruta: RutaLeida) -> dict[str, Any]:
+    """Cuántas paradas se avisan solas (P, C) y cuántas a mano (M, R, sin clasificar)."""
+    grupos = [grupo_de(p.tipo_cliente) for p in ruta.paradas]
+    return {
+        "automaticos": grupos.count(GrupoAviso.AUTOMATICO),
+        "manuales": grupos.count(GrupoAviso.MANUAL),
+        "sin_clasificar": sum(1 for p in ruta.paradas if p.tipo_cliente is None),
+        "sin_columna_tipo": ruta.sin_columna_tipo,
+    }
+
+
 def _ruta_a_json(
     ruta: RutaLeida, extra: list[Advertencia], plan: PlanReimportacion | None = None
 ) -> dict[str, Any]:
@@ -113,6 +126,7 @@ def _ruta_a_json(
         "entregas_declaradas": ruta.entregas_declaradas,
         "cantidad_paradas": len(ruta.paradas),
         "advertencias": [{"fila": a.fila, "motivo": a.motivo} for a in advertencias],
+        "avisos": _avisos_a_json(ruta),
         "paradas": [
             {
                 "fila": p.fila,
@@ -121,6 +135,7 @@ def _ruta_a_json(
                 "cliente": p.cliente,
                 "localidad": p.localidad,
                 "forma_pago": _FORMA_PAGO[p.forma_pago],
+                "tipo": p.tipo_cliente.value if p.tipo_cliente else "?",
                 "telefono": "válido" if p.telefono else "sin teléfono",
             }
             for p in ruta.paradas
@@ -315,15 +330,20 @@ function dibujar(datos) {
       const textos = r.advertencias.map((a) => (a.fila ? `Fila ${a.fila}: ` : '') + a.motivo);
       s.appendChild(lista(textos, 'aviso'));
     }
+    const av = r.avisos;
+    let resumenAvisos = `Avisos: ${av.automaticos} automáticos, ${av.manuales} a mano`
+      + (av.sin_clasificar ? ` (${av.sin_clasificar} sin clasificar)` : '');
+    if (av.sin_columna_tipo) resumenAvisos += '. La hoja no trae la columna Tipo.';
+    s.appendChild(el('p', resumenAvisos, av.sin_clasificar ? 'aviso' : undefined));
     if (r.reimportacion) s.appendChild(resumenReimportacion(r.reimportacion));
     const t = el('table');
     const cab = el('tr');
-    ['Orden', 'Hora', 'Cliente', 'Localidad', 'Pago', 'Teléfono']
+    ['Orden', 'Hora', 'Tipo', 'Cliente', 'Localidad', 'Pago', 'Teléfono']
       .forEach((h) => cab.appendChild(el('th', h)));
     t.appendChild(cab);
     r.paradas.forEach((p) => {
       const f = el('tr');
-      [p.orden, p.hora || '—', p.cliente, p.localidad || '—', p.forma_pago, p.telefono]
+      [p.orden, p.hora || '—', p.tipo, p.cliente, p.localidad || '—', p.forma_pago, p.telefono]
         .forEach((v) => f.appendChild(el('td', String(v))));
       t.appendChild(f);
     });

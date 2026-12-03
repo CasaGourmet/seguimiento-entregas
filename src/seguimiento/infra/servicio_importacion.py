@@ -152,6 +152,7 @@ def importar_con_resumen(
                 forma_pago=p.forma_pago,
                 cobro=cobro_inicial(p.forma_pago),
                 reprogramado=p.reprogramado,
+                tipo_cliente=p.tipo_cliente,
                 # RN-08: aviso activo por defecto con teléfono válido.
                 aviso_activo=p.telefono is not None,
             )

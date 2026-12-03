@@ -26,6 +26,7 @@ from seguimiento.dominio.comentario import ComentarioInvalido, interpretar_comen
 from seguimiento.dominio.entidades import FormaPago, normalizar_repartidor
 from seguimiento.dominio.telefono import normalizar_telefono
 from seguimiento.dominio.texto import normalizar
+from seguimiento.dominio.tipo_cliente import TipoCliente, resolver_tipo
 
 FILAS_PARA_EL_TITULO = 5  # RN-02: el título está dentro de las primeras 5 filas
 FILAS_PARA_EL_ENCABEZADO = 20  # el encabezado se busca cerca del principio
@@ -108,6 +109,7 @@ class ParadaLeida:
     forma_pago: FormaPago
     reprogramado: bool
     comentario: str  # completo, tal cual (RN-05 d)
+    tipo_cliente: TipoCliente | None = None  # None = sin clasificar (se avisa a mano)
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class RutaLeida:
     entregas_declaradas: int | None
     paradas: tuple[ParadaLeida, ...]
     advertencias: tuple[Advertencia, ...]
+    sin_columna_tipo: bool = False  # la solapa no trae la columna "Tipo" (se avisa a mano)
 
 
 @dataclass(frozen=True)
@@ -333,6 +336,12 @@ def _buscar_encabezado(
             )
         if faltan:
             return None
+        # Columna opcional "Tipo" (P, C, M, R). Por encabezado; si no está, la columna B cuando su
+        # encabezado está vacío. Sin columna, el tipo se busca en el comentario.
+        if "tipo" in nombres:
+            posiciones["Tipo"] = nombres.index("tipo")
+        elif len(nombres) > 1 and nombres[1] == "" and 1 not in posiciones.values():
+            posiciones["Tipo"] = 1
         orden_real = [posiciones[c] for c in COLUMNAS]
         if orden_real != sorted(orden_real):
             errores.append(
@@ -491,6 +500,14 @@ def _leer_solapa(
         else:
             vistos[interpretado.comprobante] = (solapa.nombre, numero)
 
+        crudo_tipo = _celda(fila, col["Tipo"]) if "Tipo" in col else None
+        tipo, motivo_tipo = resolver_tipo(
+            None if crudo_tipo is None else str(crudo_tipo), interpretado.texto
+        )
+        # Con columna "Tipo" se avisa fila por fila; sin columna, una sola advertencia al final.
+        if motivo_tipo is not None and "Tipo" in col:
+            advertencias.append(Advertencia(numero, motivo_tipo))
+
         crudo_telefono = _texto(_celda(fila, col["Teléfono"]))
         telefono = normalizar_telefono(crudo_telefono)
         if telefono is None:
@@ -515,6 +532,7 @@ def _leer_solapa(
                     forma_pago=FormaPago(interpretado.forma_pago.value),
                     reprogramado=interpretado.reprogramado,
                     comentario=interpretado.texto,
+                    tipo_cliente=tipo,
                 )
             )
 
@@ -546,4 +564,5 @@ def _leer_solapa(
         entregas_declaradas=titulo.entregas,
         paradas=tuple(sorted(leidas, key=lambda p: p.orden)),
         advertencias=tuple(advertencias),
+        sin_columna_tipo="Tipo" not in col,
     )

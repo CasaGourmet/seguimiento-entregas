@@ -51,6 +51,7 @@ from seguimiento.dominio.entidades import (
     normalizar_repartidor,
 )
 from seguimiento.dominio.tiempo import a_utc
+from seguimiento.dominio.tipo_cliente import TipoCliente
 from seguimiento.infra.db import Base
 
 # Un token de 128 bits en base64url ocupa 22 caracteres (RN-15).
@@ -215,6 +216,11 @@ class Parada(Base):
         _enum(Cobro, "cobro"),
         default=Cobro.NO_APLICA,
         server_default=Cobro.NO_APLICA.value,
+    )
+    # P, C, M o R de la columna "Tipo" de la hoja; NULL = sin clasificar. El grupo de aviso
+    # (automático / manual) se deriva en `dominio.tipo_cliente.grupo_de`, no se guarda.
+    tipo_cliente: Mapped[TipoCliente | None] = mapped_column(
+        _enum(TipoCliente, "tipo_cliente"), nullable=True
     )
     reprogramado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     aviso_activo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))

@@ -112,6 +112,7 @@ def test_vista_previa_del_fixture_valido_no_guarda_nada(
         "cliente": "Particular Ana Pérez",
         "localidad": "Martínez",
         "forma_pago": "Efectivo",
+        "tipo": "?",
         "telefono": "válido",
     }
     assert ruta["paradas"][7]["telefono"] == "sin teléfono"

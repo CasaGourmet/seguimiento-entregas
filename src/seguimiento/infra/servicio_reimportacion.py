@@ -73,6 +73,7 @@ def _guardadas(sesion: Session, ruta_id: int) -> list[ParadaGuardada]:
             telefono=pedido.telefono,
             comentario=p.comentario,
             forma_pago=p.forma_pago,
+            tipo_cliente=p.tipo_cliente,
         )
         for p, pedido in filas
     ]
@@ -168,6 +169,7 @@ def _datos_de(hoja: ParadaLeida) -> dict[str, object]:
         "comentario": hoja.comentario,
         "forma_pago": hoja.forma_pago,
         "reprogramado": hoja.reprogramado,
+        "tipo_cliente": hoja.tipo_cliente,
     }
 
 

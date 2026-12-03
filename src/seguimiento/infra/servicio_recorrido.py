@@ -201,7 +201,7 @@ def cambiar_estado(
     ocurrido_en: datetime | None = None,
     id_accion: UUID | None = None,
 ) -> list[Evento]:
-    """Entregar, no entregar, deshacer, quitar...: el cambio pedido más lo que dispara RN-12.
+    """Entregar, no entregar, "Voy a esta", quitar...: el cambio pedido más lo que dispara RN-12.
 
     Con `id_accion` es idempotente (CU-17): si esa acción ya se aplicó a esta parada devuelve
     una lista vacía y no escribe nada; un cambio real siempre devuelve al menos un evento. Si
@@ -229,9 +229,15 @@ def cambiar_estado(
     if (
         ruta.estado is EstadoRuta.PROGRAMADA
         and origen is OrigenEvento.REPARTIDOR
-        and hacia in (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
+        and hacia in (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA, EstadoParada.LLEGANDO)
     ):
         nuevos = recorrido.salir(OrigenEvento.AUTOMATICO, recibido_en)
+    if origen is OrigenEvento.REPARTIDOR and hacia is EstadoParada.LLEGANDO:
+        # "Voy a esta" (RN-12 bis): no toca cobro ni nota.
+        nuevos += recorrido.voy_a_esta(
+            parada_id, recibido_en, ocurrido_en=ocurrido_en, id_accion=id_accion
+        )
+        return _guardar(sesion, ruta, recorrido, nuevos) if nuevos else []
     # Si el resultado es inválido, la salida aún existe solo en el recorrido en memoria.
     nuevos += recorrido.cambiar(
         parada_id,

@@ -9,6 +9,9 @@
 La pantalla registra el resultado de cada parada con "Entregado" (y "¿Cobraste?" si es efectivo,
 HU-09) o "No entregado" con su motivo (HU-10), por `acciones_repartidor`. Después de cada toque
 muestra "Deshacer" durante 2 minutos (HU-11): solo para la última acción y una sola vez.
+En las otras paradas abiertas hay un botón "Voy a esta" (RN-12 bis): si el repartidor cambia el
+orden, toca ahí y esa pasa a ser la "Llegando". No ofrece "Deshacer": para volver, toca "Voy a
+esta" en la que corresponde.
 
 Sin señal (HU-12, RF-20, CU-17): un service worker (`GET /r/sw.js`) guarda la pantalla en la
 primera visita y la sirve cuando no hay conexión; la página guarda en IndexedDB la última ruta, la
@@ -214,6 +217,9 @@ color:var(--azul);font-weight:700;text-decoration:underline;text-underline-offse
 .acciones{margin-top:14px}
 .acciones button.entregar{min-height:64px;margin-top:0}
 .acciones button.noentregar{margin-top:16px}
+.voy{margin-top:14px;padding-top:12px;border-top:2px dashed #b0b0b0}
+.voy button.grande{margin-top:0;border-color:var(--ambar);color:var(--ambar)}
+.voy p{margin:6px 0 0;color:var(--suave);font-size:1rem}
 .dialogo{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-start;
 justify-content:center;padding:16px;background:rgba(0,0,0,.6);overflow-y:auto}
 .dialogo[hidden]{display:none}
@@ -484,14 +490,29 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
   // Lo que se ve: lo del servidor con las acciones de la cola ya aplicadas.
   function vista() {
     var pendientes = {};
+    var elegida = null;  // "Voy a esta" pendiente que sigue siendo lo último de su parada
     cola.forEach(function (a) { pendientes[a.parada_id] = a; });
-    return servidor.paradas.map(function (original) {
+    cola.forEach(function (a) {
+      if (a.tipo === "estado" && a.cuerpo.estado === "LLEGANDO" && pendientes[a.parada_id] === a) {
+        elegida = a.parada_id;
+      }
+    });
+    var paradas = servidor.paradas.map(function (original) {
+      if (elegida !== null && original.id !== elegida && original.estado === "LLEGANDO" &&
+          !pendientes[original.id]) {
+        return Object.assign({}, original, {estado: "EN_CAMINO", estado_texto: "En camino"});
+      }
       var a = pendientes[original.id];
       if (!a) return original;
       if (a.tipo === "deshacer") {
         return Object.assign({}, original, {
           estado: "EN_CAMINO", estado_texto: "En camino", cobro: "SIN_DATO",
           cobrar_efectivo: original.efectivo, puede_entregar: false, pendiente: true
+        });
+      }
+      if (a.cuerpo.estado === "LLEGANDO") {
+        return Object.assign({}, original, {
+          estado: "LLEGANDO", estado_texto: "Llegando", pendiente: true
         });
       }
       var fallida = a.cuerpo.estado === "NO_ENTREGADA";
@@ -503,6 +524,7 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
       if (a.cuerpo.cobrado === false) p.cobro = "NO";
       return p;
     });
+    return paradas;
   }
   function datos(li, p) {  // dirección, comentario, llamar y cómo llegar
     var donde = [p.direccion, p.localidad].filter(Boolean).join(", ");
@@ -572,6 +594,16 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
       acciones.appendChild(entregado);
       acciones.appendChild(noEntregado);
       li.appendChild(acciones);
+      if (p.estado !== "LLEGANDO") {  // RN-12 bis: cambiar cuál es la próxima
+        var voy = el("div", "voy");
+        var botonVoy = el("button", "grande secundario", "Voy a esta");
+        botonVoy.type = "button";
+        botonVoy.setAttribute("aria-label", "Voy a esta: " + nombre(p));
+        botonVoy.addEventListener("click", function () { tocarVoy(p); });
+        voy.appendChild(botonVoy);
+        voy.appendChild(el("p", "", "Tocalo si vas a esta antes que a la marcada como Llegando."));
+        li.appendChild(voy);
+      }
     }
     return li;
   }
@@ -717,6 +749,18 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
     paradaEnMotivo = null;  // no marca nada
     cerrarDialogo(dialogoMotivo, true);
   });
+
+  // --- "Voy a esta" (RN-12 bis) --------------------------------------------------------------
+  // Pasa a ser la "Llegando" al instante. No reemplaza el "Deshacer" de la última entrega.
+  function tocarVoy(p) {
+    var cuerpo = {id_accion: nuevaClave(), ocurrido_en: new Date().toISOString(),
+      estado: "LLEGANDO"};
+    cola.push({tipo: "estado", parada_id: p.id, orden: p.orden, cuerpo: cuerpo});
+    dibujar(true);
+    var li = document.getElementById("parada-" + p.id);
+    if (li) li.focus({preventScroll: true});
+    guardar().then(enviar);
+  }
 
   function registrar(p, resultado) {
     // Un toque = una acción con su clave; si se reenvía, el servidor no la duplica (CU-17).

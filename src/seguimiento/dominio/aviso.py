@@ -1,9 +1,18 @@
-"""Aviso de "salió" al cliente por WhatsApp (HU-13; SRS CU-07, RF-23, RF-24, RN-08, RN-09, RN-16).
+"""Aviso al cliente por WhatsApp (HU-13, HU-13c; SRS CU-07, RF-23, RF-24, RN-08, RN-16, RN-22).
 
-El sistema NO manda mensajes: arma el texto aprobado y el link https://wa.me/..., y una persona
-aprieta Enviar en el WhatsApp de Casa Gourmet (SRS §14.2). Funciones puras: sin base ni web.
+Un solo aviso por parada, con un solo link que se actualiza solo (RN-22):
+
+- Con la ruta todavía sin salir (la hoja se cargó el día anterior o temprano), el aviso es el de
+  "en preparación", con la fecha de entrega y sin horario (el de la hoja todavía puede cambiar).
+- Con la ruta en camino, a una parada que no recibió el de preparación, va el de "salió" de HU-13.
+
+Quien recibió el de preparación no recibe el de "salió": la página del link ya muestra "salió",
+"llegando" y "entregado". El sistema NO manda mensajes: arma el texto y el link https://wa.me/...,
+y una persona aprieta Enviar en el WhatsApp de Casa Gourmet (SRS §14.2). Funciones puras.
 """
 
+from datetime import date, timedelta
+from enum import StrEnum
 from urllib.parse import quote
 
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
@@ -12,6 +21,29 @@ from seguimiento.dominio.telefono import telefono_whatsapp
 
 _PREFIJO_PARTICULAR = "particular "
 ESTADOS_AVISABLES = frozenset({EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO})
+
+_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+class TipoAviso(StrEnum):
+    PREPARACION = "PREPARACION"  # ruta sin salir: "tu pedido está en preparación"
+    SALIO = "SALIO"  # ruta en camino: "tu pedido ya salió" (HU-13)
+
+
+def tipo_de_aviso(estado_ruta: EstadoRuta) -> TipoAviso | None:
+    """Qué aviso corresponde según la ruta; None si la ruta ya se cerró."""
+    return {
+        EstadoRuta.PROGRAMADA: TipoAviso.PREPARACION,
+        EstadoRuta.EN_CAMINO: TipoAviso.SALIO,
+    }.get(estado_ruta)
+
+
+def cuando_se_entrega(fecha_ruta: date, hoy: date) -> str:
+    """'hoy', 'mañana, jueves 04/12' o 'el jueves 04/12' (fechas en Argentina, RN-19)."""
+    if fecha_ruta == hoy:
+        return "hoy"
+    dia = f"{_DIAS[fecha_ruta.weekday()]} {fecha_ruta:%d/%m}"
+    return f"mañana, {dia}" if fecha_ruta == hoy + timedelta(days=1) else f"el {dia}"
 
 
 def nombre_para_aviso(razon_social: str | None) -> str | None:
@@ -38,6 +70,18 @@ def texto_aviso(nombre: str | None, franja: Franja, link: str) -> str:
     )
 
 
+def texto_aviso_preparacion(nombre: str | None, fecha_ruta: date, hoy: date, link: str) -> str:
+    """Aviso de "en preparación" (RN-22). Sin horario: se ve en el link cuando el pedido sale.
+
+    Mismas reglas que el de "salió": saludo sin nombre, sin emoji y sin punto después del link.
+    """
+    saludo = f"¡Hola {nombre}!" if nombre else "¡Hola!"
+    return (
+        f"{saludo} Tu pedido de Casa Gourmet está en preparación y lo entregamos "
+        f"{cuando_se_entrega(fecha_ruta, hoy)}. Acá vas a ver cuándo sale y cuándo llega: {link}"
+    )
+
+
 def url_whatsapp(telefono: str | None, texto: str) -> str | None:
     """https://wa.me/549XXXXXXXXXX?text=... o None si el teléfono no es válido (RN-09)."""
     numero = telefono_whatsapp(telefono)
@@ -53,14 +97,22 @@ def motivo_no_avisable(
     telefono: str | None,
     aviso_activo: bool,
     enviado: bool,
+    fecha_ruta: date,
+    hoy: date,
 ) -> str | None:
-    """Por qué no se puede mandar el aviso de esta parada, o None si se puede (CU-07).
+    """Por qué no se puede mandar el aviso de esta parada, o None si se puede (CU-07, RN-22).
 
     El orden importa: se informa la primera condición que falla.
     """
-    if estado_ruta is not EstadoRuta.EN_CAMINO:
-        return "La ruta todavía no salió o ya se cerró"
-    if estado_parada not in ESTADOS_AVISABLES:
+    tipo = tipo_de_aviso(estado_ruta)
+    if tipo is None:
+        return "La ruta ya se cerró"
+    if tipo is TipoAviso.PREPARACION:
+        if fecha_ruta < hoy:
+            return "La ruta es de un día que ya pasó"
+        if estado_parada is not EstadoParada.PROGRAMADA:
+            return "La parada ya no está programada"
+    elif estado_parada not in ESTADOS_AVISABLES:
         return "La parada ya no está en camino"
     if telefono_whatsapp(telefono) is None:
         return "La parada no tiene un teléfono válido"
@@ -78,8 +130,10 @@ def es_pendiente(
     telefono: str | None,
     aviso_activo: bool,
     enviado: bool,
+    fecha_ruta: date,
+    hoy: date,
 ) -> bool:
-    """Va en la lista "Avisos pendientes" (RF-23): se puede mandar y todavía no se mandó."""
+    """Va en la lista de avisos pendientes (RF-23): se puede mandar y todavía no se mandó."""
     return (
         motivo_no_avisable(
             estado_ruta=estado_ruta,
@@ -87,6 +141,8 @@ def es_pendiente(
             telefono=telefono,
             aviso_activo=aviso_activo,
             enviado=enviado,
+            fecha_ruta=fecha_ruta,
+            hoy=hoy,
         )
         is None
     )

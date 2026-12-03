@@ -253,9 +253,10 @@ def test_si_la_parada_se_reabre_el_link_vuelve_a_servir(
     token = _link(cliente, ids["parada"])
     entrega = datetime(2026, 11, 24, 14, 2, tzinfo=UTC)
     _cambiar(engine, ids["parada"], EstadoParada.NO_ENTREGADA, entrega)
-    reloj["ahora"] = entrega + timedelta(days=4)
+    reloj["ahora"] = entrega + timedelta(days=3, hours=1)
     assert _ver(cliente, token).status_code == 404
-    # La oficina la corrige: vuelve a EN_CAMINO y el vencimiento se anula.
+    # La oficina la corrige: vuelve a EN_CAMINO y rige el vencimiento de la parada abierta
+    # (3 días después del día de la ruta, RN-22), que todavía no pasó.
     _cambiar(engine, ids["parada"], EstadoParada.EN_CAMINO, reloj["ahora"])
     assert _ver(cliente, token).json()["estado"] == "EN_CAMINO"
 

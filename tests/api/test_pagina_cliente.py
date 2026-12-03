@@ -91,7 +91,7 @@ def test_los_titulos_de_estado_del_srs_no_cambian() -> None:
 
 def test_cada_estado_dice_que_esperar() -> None:
     for texto in (
-        "Te avisamos por WhatsApp cuando salga.",
+        "Cuando salga, acá vas a ver el horario estimado.",
         "Asegurate de que haya alguien para recibirlo.",
         '"Lo entregamos a las "',
         "Va a ser por WhatsApp, para contarte cómo seguimos.",
@@ -99,6 +99,13 @@ def test_cada_estado_dice_que_esperar() -> None:
         "Si querés adelantarte, escribinos.",
     ):
         assert texto in CON_NUMERO, texto
+
+
+def test_en_preparacion_no_promete_un_segundo_mensaje() -> None:
+    """RN-22: el aviso de preparación es el único mensaje; la página no dice "te avisamos"."""
+    assert "Te avisamos por WhatsApp cuando salga" not in CON_NUMERO
+    assert "function diaDeEntrega(fecha)" in CON_NUMERO
+    assert '"miércoles", "jueves"' in CON_NUMERO
 
 
 def test_franja_estimada_ultimo_movimiento_y_fecha_de_entrega() -> None:

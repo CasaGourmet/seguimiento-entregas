@@ -1,4 +1,4 @@
-"""Tablero del día, salida, cierre en tanda, avisos de "salió" y link del repartidor.
+"""Tablero del día, salida, cierre en tanda, avisos al cliente y link del repartidor.
 
 (HU-03, HU-04, HU-07, HU-13 y el link del repartidor desde el panel, RF-15 / CU-06.)
 
@@ -24,8 +24,8 @@ from seguimiento.api.acceso import (
     _sesion_de,
     exigir_sesion_api,
 )
-from seguimiento.dominio.aviso import ESTADOS_AVISABLES
-from seguimiento.dominio.entidades import EstadoParada, EstadoRuta, OrigenEvento
+from seguimiento.dominio.aviso import ESTADOS_AVISABLES, TipoAviso, tipo_de_aviso
+from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
 from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.links import vencimiento_repartidor
 from seguimiento.dominio.recorrido import NadaParaCerrar, RutaYaSalio
@@ -60,17 +60,26 @@ def _hora(valor: time | None) -> str | None:
     return None if valor is None else f"{valor:%H:%M}"
 
 
-def _aviso_pendiente(ruta: RutaDelDia, p: ParadaDelDia) -> bool:
+def _aviso_pendiente(ruta: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> bool:
     """Va en "Avisos pendientes" (RF-23). Misma regla que `dominio.aviso.es_pendiente`."""
-    return (
-        ruta.estado is EstadoRuta.EN_CAMINO
-        and p.estado in ESTADOS_AVISABLES
-        and p.aviso is EstadoAviso.PENDIENTE
-    )
+    if p.aviso is not EstadoAviso.PENDIENTE:
+        return False
+    tipo = tipo_de_aviso(ruta.estado)
+    if tipo is TipoAviso.PREPARACION:
+        return fecha >= hoy and p.estado is EstadoParada.PROGRAMADA
+    return tipo is TipoAviso.SALIO and p.estado in ESTADOS_AVISABLES
 
 
-def _parada(r: RutaDelDia, p: ParadaDelDia) -> dict[str, Any]:
-    enviado = None if p.aviso_enviado_en is None else f"{a_art(p.aviso_enviado_en):%H:%M}"
+def _cuando_enviado(momento: datetime | None, hoy: date) -> str | None:
+    """'HH:MM' si se mandó hoy; 'dd/mm HH:MM' si fue otro día (el de preparación, el día antes)."""
+    if momento is None:
+        return None
+    local = a_art(momento)
+    return f"{local:%H:%M}" if local.date() == hoy else f"{local:%d/%m %H:%M}"
+
+
+def _parada(r: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> dict[str, Any]:
+    enviado = _cuando_enviado(p.aviso_enviado_en, hoy)
     return {
         "id": p.id,
         "orden": p.orden,
@@ -83,7 +92,7 @@ def _parada(r: RutaDelDia, p: ParadaDelDia) -> dict[str, Any]:
         "aviso": p.aviso.value,
         "aviso_texto": TEXTO_AVISO[p.aviso] + (f" {enviado}" if enviado else ""),
         "aviso_enviado": enviado,
-        "aviso_pendiente": _aviso_pendiente(r, p),
+        "aviso_pendiente": _aviso_pendiente(r, p, fecha, hoy),
         "franja": calcular_franja(p.hora).texto,
         "reprogramado": p.reprogramado,
         "tipo": insignia_tipo(p.tipo_cliente),
@@ -106,7 +115,7 @@ def _link(creado: datetime | None, se_puede: bool) -> dict[str, Any]:
     }
 
 
-def _ruta(r: RutaDelDia, link: dict[str, Any]) -> dict[str, Any]:
+def _ruta(r: RutaDelDia, link: dict[str, Any], fecha: date, hoy: date) -> dict[str, Any]:
     conteo = r.conteo
     faltantes = ordenes_faltantes(p.orden for p in r.paradas)
     return {
@@ -124,8 +133,8 @@ def _ruta(r: RutaDelDia, link: dict[str, Any]) -> dict[str, Any]:
         "ordenes_faltantes": faltantes,
         "aviso_ordenes": texto_ordenes_faltantes(faltantes),
         "sin_clasificar": _sin_clasificar(r),
-        "avisos_pendientes": sum(1 for p in r.paradas if _aviso_pendiente(r, p)),
-        "paradas": [_parada(r, p) for p in r.paradas],
+        "avisos_pendientes": sum(1 for p in r.paradas if _aviso_pendiente(r, p, fecha, hoy)),
+        "paradas": [_parada(r, p, fecha, hoy) for p in r.paradas],
         "link": link,
     }
 
@@ -153,7 +162,7 @@ def get_tablero(
         "fecha_texto": f"{elegida:%d/%m/%Y}",
         "es_hoy": elegida == hoy,
         "actualizado": f"{a_art(ahora):%H:%M:%S}",
-        "rutas": [_ruta(r, _link(creados.get(r.id), se_puede)) for r in rutas],
+        "rutas": [_ruta(r, _link(creados.get(r.id), se_puede), elegida, hoy) for r in rutas],
     }
 
 
@@ -584,9 +593,18 @@ function boton(texto, clase, alTocar, ocupado, clave, etiqueta) {
 }
 function dibujarAvisos(r) {
   const caja = el('div', null, 'avisos');
-  caja.setAttribute('aria-label', `Avisos pendientes de ${r.repartidor}`);
+  // Ruta sin salir: aviso de "en preparación" (con el link que después se actualiza solo).
+  // Ruta en camino: aviso de "salió", solo para quien no recibió el de preparación (RN-22).
+  const preparacion = r.estado === 'PROGRAMADA';
+  const titulo = preparacion ? 'Avisos de preparación' : 'Avisos pendientes';
+  caja.setAttribute('aria-label', `${titulo} de ${r.repartidor}`);
   const pendientes = r.paradas.filter((p) => p.aviso_pendiente);
-  caja.appendChild(el('h3', `Avisos pendientes (${pendientes.length})`));
+  caja.appendChild(el('h3', `${titulo} (${pendientes.length})`));
+  if (preparacion) {
+    caja.appendChild(el('p', 'Avisa que el pedido está en preparación y manda su link de ' +
+      'seguimiento. Es el único mensaje: el link se actualiza solo cuando sale y cuando llega.',
+      'ayuda'));
+  }
   if (!pendientes.length) {
     caja.appendChild(el('p', 'No quedan avisos por mandar en esta ruta.', 'vacio'));
     return caja;
@@ -597,7 +615,7 @@ function dibujarAvisos(r) {
     const quien = p.cliente || 'esta parada';
     li.appendChild(el('strong', `${p.orden}.`));
     li.appendChild(el('span', `${p.cliente || '—'} · ${p.localidad || '—'}`));
-    li.appendChild(el('span', p.franja, 'franja'));
+    if (!preparacion) li.appendChild(el('span', p.franja, 'franja'));
     const ocupado = enCurso.has(`aviso-${p.id}`);
     li.appendChild(boton('Enviar', 'enviar', () => enviarAviso(p), ocupado,
       `enviar-${p.id}`, `Enviar aviso a ${quien}`));
@@ -746,7 +764,8 @@ function dibujarRuta(r) {
       `Pasa las ${r.abiertas} paradas abiertas a Entregada y cierra la ruta.`, 'ayuda'));
   }
   if (acciones.firstChild) s.appendChild(acciones);
-  if (r.estado === 'EN_CAMINO') s.appendChild(dibujarAvisos(r));
+  if (r.estado === 'EN_CAMINO' || (r.estado === 'PROGRAMADA' && r.paradas.some(
+    (p) => p.aviso_pendiente || p.aviso === 'ENVIADO'))) s.appendChild(dibujarAvisos(r));
   const t = el('table');
   const encabezado = el('tr', null, 'cabecera');
   COLUMNAS.forEach((h) => encabezado.appendChild(el('th', h)));

@@ -1,4 +1,8 @@
-"""Avisos de "salió": lista de pendientes, enviar, desmarcar y activar (HU-13; CU-07, RF-23, RF-24).
+"""Avisos al cliente: pendientes, enviar, desmarcar y activar (HU-13, HU-13c; CU-07, RN-22).
+
+Con la ruta sin salir el aviso es el de "en preparación"; con la ruta en camino, el de "salió".
+Es un solo aviso por parada (`aviso_enviado_en`), así que quien recibió el de preparación no
+vuelve a aparecer como pendiente cuando la ruta sale.
 
 Igual que los otros servicios, NO hace commit: lo confirma quien lo llama.
 """
@@ -10,16 +14,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from seguimiento.dominio.aviso import (
+    TipoAviso,
     es_pendiente,
     motivo_no_avisable,
     nombre_para_aviso,
     texto_aviso,
+    texto_aviso_preparacion,
+    tipo_de_aviso,
     url_whatsapp,
 )
 from seguimiento.dominio.entidades import EstadoParada
 from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.seguimiento import url_seguimiento
 from seguimiento.dominio.telefono import telefono_whatsapp
+from seguimiento.dominio.tiempo import a_art
 from seguimiento.infra.modelos import Parada, Pedido, Ruta
 from seguimiento.infra.servicio_seguimiento import link_de_seguimiento
 
@@ -37,6 +45,7 @@ class AvisoPendiente:
     localidad: str | None
     estado: EstadoParada
     franja: str
+    tipo: TipoAviso
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,7 @@ class AvisoEnviado:
     url_seguimiento: str
     texto: str
     enviado_en: datetime
+    tipo: TipoAviso
 
 
 def _cargar(sesion: Session, parada_id: int) -> tuple[Parada, Ruta, Pedido]:
@@ -60,11 +70,13 @@ def _cargar(sesion: Session, parada_id: int) -> tuple[Parada, Ruta, Pedido]:
     return fila[0], fila[1], fila[2]
 
 
-def avisos_pendientes(sesion: Session, ruta_id: int) -> list[AvisoPendiente]:
+def avisos_pendientes(sesion: Session, ruta_id: int, ahora: datetime) -> list[AvisoPendiente]:
     """Las paradas de la ruta a las que falta mandarles el aviso, en orden de parada (RF-23)."""
     ruta = sesion.get(Ruta, ruta_id)
     if ruta is None:
         raise LookupError(f"No existe la ruta {ruta_id}")
+    hoy = a_art(ahora).date()
+    tipo = tipo_de_aviso(ruta.estado)
     filas = sesion.execute(
         select(Parada, Pedido.nombre, Pedido.telefono)
         .join(Pedido, Pedido.id == Parada.pedido_id)
@@ -80,14 +92,18 @@ def avisos_pendientes(sesion: Session, ruta_id: int) -> list[AvisoPendiente]:
             localidad=p.localidad,
             estado=p.estado,
             franja=calcular_franja(p.hora_aprox).texto,
+            tipo=tipo,
         )
         for p, nombre, telefono in filas
-        if es_pendiente(
+        if tipo is not None
+        and es_pendiente(
             estado_ruta=ruta.estado,
             estado_parada=p.estado,
             telefono=telefono,
             aviso_activo=p.aviso_activo,
             enviado=p.aviso_enviado_en is not None,
+            fecha_ruta=ruta.fecha,
+            hoy=hoy,
         )
     ]
 
@@ -99,25 +115,37 @@ def enviar_aviso(
 
     El mensaje lo manda una persona desde WhatsApp: acá solo se devuelve el link wa.me. Si la
     parada ya tenía link vigente se reutiliza, así el cliente no recibe dos links distintos.
+    Ruta sin salir = aviso de "en preparación"; ruta en camino = aviso de "salió" (RN-22).
     """
     parada, ruta, pedido = _cargar(sesion, parada_id)
+    hoy = a_art(ahora).date()
     motivo = motivo_no_avisable(
         estado_ruta=ruta.estado,
         estado_parada=parada.estado,
         telefono=pedido.telefono,
         aviso_activo=parada.aviso_activo,
         enviado=parada.aviso_enviado_en is not None,
+        fecha_ruta=ruta.fecha,
+        hoy=hoy,
     )
     if motivo is not None:
         raise AvisoNoDisponible(motivo)
+    tipo = tipo_de_aviso(ruta.estado)
+    assert tipo is not None  # motivo_no_avisable ya descartó la ruta cerrada
     link = url_seguimiento(base_publica, link_de_seguimiento(sesion, parada.id, ahora).link.token)
-    texto = texto_aviso(nombre_para_aviso(pedido.nombre), calcular_franja(parada.hora_aprox), link)
+    nombre = nombre_para_aviso(pedido.nombre)
+    if tipo is TipoAviso.PREPARACION:
+        texto = texto_aviso_preparacion(nombre, ruta.fecha, hoy, link)
+    else:
+        texto = texto_aviso(nombre, calcular_franja(parada.hora_aprox), link)
     wa = url_whatsapp(pedido.telefono, texto)
     assert wa is not None  # motivo_no_avisable ya controló el teléfono
     parada.aviso_enviado_en = ahora
     parada.aviso_enviado_por = usuario_id
     sesion.flush()
-    return AvisoEnviado(url_whatsapp=wa, url_seguimiento=link, texto=texto, enviado_en=ahora)
+    return AvisoEnviado(
+        url_whatsapp=wa, url_seguimiento=link, texto=texto, enviado_en=ahora, tipo=tipo
+    )
 
 
 def desmarcar_enviado(sesion: Session, parada_id: int) -> None:

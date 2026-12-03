@@ -331,8 +331,20 @@ PAGINA = (
     }
   }
 
+  // "04/12/2026" -> "jueves 04/12". La fecha ya viene en Argentina (RN-19).
+  function diaDeEntrega(fecha) {
+    var f = /^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/.exec(fecha || "");
+    if (!f) { return fecha || ""; }
+    var dias = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+    var dia = new Date(Date.UTC(Number(f[3]), Number(f[2]) - 1, Number(f[1]))).getUTCDay();
+    return dias[dia] + " " + f[1] + "/" + f[2];
+  }
+
   function textoDetalle(d) {
-    if (d.estado === "PROGRAMADA") { return "Te avisamos por WhatsApp cuando salga."; }
+    if (d.estado === "PROGRAMADA") {
+      return "Lo entregamos el " + diaDeEntrega(d.fecha) +
+        ". Cuando salga, acá vas a ver el horario estimado.";
+    }
     if (d.estado === "LLEGANDO") { return "Asegurate de que haya alguien para recibirlo."; }
     if (d.estado === "ENTREGADA" && d.actualizado) {
       // "HH:MM" si fue el día de la entrega; "dd/mm/aaaa HH:MM" si fue otro día.

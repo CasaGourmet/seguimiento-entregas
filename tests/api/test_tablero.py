@@ -197,6 +197,8 @@ def test_dia_sin_rutas(cliente: TestClient) -> None:
         "fecha_texto": "19/11/2026",
         "es_hoy": True,
         "actualizado": "09:30:15",
+        "sin_clasificar": 0,
+        "aviso_sin_clasificar": None,
         "rutas": [],
     }
 
@@ -259,6 +261,9 @@ def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> N
         "aviso_pendiente": False,  # ya se entregó: no tiene sentido avisar (HU-13)
         "franja": "entre las 09:30 y las 11:30",
         "reprogramado": False,
+        "tipo": "?",
+        "tipo_texto": "Sin clasificar",
+        "grupo": "SIN_CLASIFICAR",
     }
     avisos = [p["aviso"] for p in paradas]
     assert avisos == ["PENDIENTE", "DESACTIVADO", "SIN_TELEFONO", "PENDIENTE"]
@@ -533,6 +538,85 @@ def test_la_pantalla_ofrece_crear_copiar_mandar_y_anular_el_link(cliente: TestCl
     ):
         assert frase in texto, frase
     assert "/link-repartidor/anular" in texto
+
+
+# --- Tipo de cliente en el tablero (insignia, filtro y aviso) ------------------------------
+
+
+def _ruta_con_tipos(engine: Engine) -> int:
+    from seguimiento.dominio.tipo_cliente import TipoCliente as T
+
+    with Session(engine) as s:
+        ruta = crear_ruta(
+            s, DIA, "Sergio", [{"telefono": "1100000001"} for _ in range(5)], salida=hora(9, 0)
+        )
+        paradas = s.query(Parada).filter_by(ruta_id=ruta.id).order_by(Parada.orden).all()
+        tipos = [T.PARTICULAR, T.CONSUMIDOR_FINAL, T.MAYORISTA, None, None]
+        for parada, tipo in zip(paradas, tipos, strict=True):
+            parada.tipo_cliente = tipo
+        paradas[4].estado = EstadoParada.QUITADA  # una quitada no cuenta como sin clasificar
+        s.commit()
+        return ruta.id
+
+
+def test_el_tablero_trae_tipo_grupo_y_cuantas_paradas_faltan_clasificar(
+    cliente: TestClient, engine: Engine
+) -> None:
+    _ruta_con_tipos(engine)
+    entrar(cliente)
+    datos = cliente.get("/api/panel/tablero?fecha=2026-11-19").json()
+    paradas = datos["rutas"][0]["paradas"]
+    assert [p["tipo"] for p in paradas] == ["P", "C", "M", "?", "?"]
+    assert [p["grupo"] for p in paradas] == [
+        "AUTOMATICO",
+        "AUTOMATICO",
+        "MANUAL",
+        "SIN_CLASIFICAR",
+        "SIN_CLASIFICAR",
+    ]
+    assert paradas[2]["tipo_texto"] == "Mayorista"
+    assert paradas[3]["tipo_texto"] == "Sin clasificar"
+    assert datos["rutas"][0]["sin_clasificar"] == 1
+    assert datos["sin_clasificar"] == 1
+    assert datos["aviso_sin_clasificar"].startswith("1 parada sin clasificar")
+
+
+def test_sin_paradas_sin_clasificar_no_hay_aviso(cliente: TestClient, engine: Engine) -> None:
+    with Session(engine) as s:
+        crear_ruta(s, DIA, "Sergio", [{"telefono": "1100000001"}])
+        s.query(Parada).update({"tipo_cliente": "P"})
+        s.commit()
+    entrar(cliente)
+    datos = cliente.get("/api/panel/tablero?fecha=2026-11-19").json()
+    assert datos["sin_clasificar"] == 0
+    assert datos["aviso_sin_clasificar"] is None
+
+
+def test_el_tipo_no_llega_a_la_pagina_del_cliente_ni_a_la_del_repartidor() -> None:
+    from seguimiento.dominio import seguimiento, vista_repartidor
+
+    for modulo in (seguimiento, vista_repartidor):
+        fuente = open(modulo.__file__, encoding="utf-8").read()  # noqa: SIM115
+        assert "tipo_cliente" not in fuente, modulo.__name__
+
+
+def test_la_pantalla_ofrece_insignia_filtro_y_aviso_de_sin_clasificar(
+    cliente: TestClient,
+) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    for frase in (
+        'id="grupo"',
+        "Aviso automático (P y C)",
+        "Aviso a mano (M y R)",
+        "Sin clasificar",
+        'id="aviso-tipo"',
+        "Ver cuáles",
+        "celdaTipo",
+        "'Tipo'",
+        "Ninguna parada de esta ruta está en el grupo elegido.",
+    ):
+        assert frase in pagina, frase
 
 
 # --- UX-01: claridad del panel -------------------------------------------------------------

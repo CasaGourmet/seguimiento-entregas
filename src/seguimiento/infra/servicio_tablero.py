@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from seguimiento.dominio.entidades import Cobro, EstadoParada, EstadoRuta, FormaPago, OrigenEvento
 from seguimiento.dominio.tablero import EstadoAviso, estado_aviso
+from seguimiento.dominio.tipo_cliente import TipoCliente
 from seguimiento.infra.modelos import Evento, Parada, Pedido, Ruta
 
 
@@ -28,6 +29,7 @@ class ParadaDelDia:
     aviso: EstadoAviso
     reprogramado: bool
     aviso_enviado_en: datetime | None = None
+    tipo_cliente: TipoCliente | None = None
 
 
 @dataclass
@@ -94,6 +96,7 @@ def tablero_del_dia(sesion: Session, fecha: date) -> list[RutaDelDia]:
                 ),
                 reprogramado=p.reprogramado,
                 aviso_enviado_en=p.aviso_enviado_en,
+                tipo_cliente=p.tipo_cliente,
             )
         )
     return list(por_id.values())

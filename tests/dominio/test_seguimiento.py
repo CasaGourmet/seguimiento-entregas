@@ -15,6 +15,7 @@ from seguimiento.dominio.seguimiento import (
     vencimiento_seguimiento,
     vista_cliente,
 )
+from seguimiento.dominio.tiempo import ART
 
 RUTA = date(2026, 11, 24)
 ENTREGO = datetime(2026, 11, 24, 14, 10, tzinfo=UTC)  # 11:10 ART
@@ -82,10 +83,35 @@ def test_sin_eventos_no_muestra_hora_y_localidad_vacia_se_omite() -> None:
     assert vista.localidad is None
 
 
-@pytest.mark.parametrize("estado", [EstadoParada.PROGRAMADA, EstadoParada.EN_CAMINO,
-                                    EstadoParada.LLEGANDO])  # fmt: skip
-def test_abierta_no_vence(estado: EstadoParada) -> None:
-    assert vencimiento_seguimiento(estado, ENTREGO, RUTA) is None
+ABIERTAS = [EstadoParada.PROGRAMADA, EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO]
+
+
+@pytest.mark.parametrize("estado", ABIERTAS)
+def test_abierta_vence_3_dias_despues_del_dia_de_la_ruta(estado: EstadoParada) -> None:
+    """RN-22: el link ahora sale desde el día anterior; abierta tampoco vive para siempre."""
+    fin_del_dia = datetime(2026, 11, 24, 23, 59, 59, tzinfo=ART)
+    assert vencimiento_seguimiento(estado, ENTREGO, RUTA) == fin_del_dia + timedelta(days=3)
+
+
+@pytest.mark.parametrize("estado", ABIERTAS)
+def test_abierta_sirve_desde_el_dia_anterior_hasta_3_dias_despues(estado: EstadoParada) -> None:
+    vence = vencimiento_seguimiento(estado, None, RUTA)
+    dia_anterior = datetime(2026, 11, 23, 18, 0, tzinfo=ART)
+    assert seguimiento_vigente(None, vence, dia_anterior)
+    assert seguimiento_vigente(None, vence, datetime(2026, 11, 27, 23, 0, tzinfo=ART))
+    assert not seguimiento_vigente(None, vence, datetime(2026, 11, 28, 0, 1, tzinfo=ART))
+
+
+def test_en_preparacion_sin_franja_y_con_su_texto() -> None:
+    vista = _vista(EstadoParada.PROGRAMADA)
+    assert vista.estado_texto == "Tu pedido está en preparación"
+    assert vista.franja is None  # el horario de la hoja todavía puede cambiar (RN-22)
+    assert vista.fecha == "24/11/2026"
+    assert not vista.final
+
+
+def test_en_camino_sigue_mostrando_la_franja() -> None:
+    assert _vista(EstadoParada.EN_CAMINO).franja is not None
 
 
 @pytest.mark.parametrize("estado", sorted(ESTADOS_FINALES))

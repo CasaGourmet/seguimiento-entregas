@@ -150,3 +150,33 @@ def test_el_historial_de_la_parada_muestra_el_cambio_de_datos(
         ("PROGRAMADA", "IMPORTACION"),
     ]
     assert historial[0]["campos_cambiados"] == [] and historial[1]["campos_cambiados"] == ["hora"]
+
+
+def test_reimportar_la_hoja_del_dia_anterior_no_cambia_ni_duplica_los_links(
+    cliente: TestClient, csrf: str, engine: Engine
+) -> None:
+    """RN-22: el link mandado el día anterior sobrevive a la reimportación de la hoja."""
+    from seguimiento.dominio.entidades import TipoLink
+    from seguimiento.infra.modelos import LinkAcceso
+    from seguimiento.infra.servicio_seguimiento import link_de_seguimiento, seguimiento_por_token
+
+    dia_anterior = datetime(2026, 11, 18, 21, 0, tzinfo=UTC)  # 18:00 ART del 18/11
+    with Session(engine) as s:
+        tokens = {
+            p.id: link_de_seguimiento(s, p.id, dia_anterior).link.token
+            for p in s.scalars(select(Parada))
+        }
+        s.commit()
+
+    assert subir(cliente, csrf, hoja(quitar_fila=9, hora_fila=10)).status_code == 201
+
+    with Session(engine) as s:
+        links = s.scalars(select(LinkAcceso).where(LinkAcceso.tipo == TipoLink.SEGUIMIENTO)).all()
+        assert {link.parada_id: link.token for link in links} == tokens
+        for parada in s.scalars(select(Parada)):
+            vista = seguimiento_por_token(s, tokens[parada.id], dia_anterior)
+            assert vista is not None
+            esperado = "QUITADA" if parada.estado is EstadoParada.QUITADA else "PROGRAMADA"
+            assert vista.estado == esperado
+            for _ in range(2):  # pedirlo otra vez no crea otro
+                assert link_de_seguimiento(s, parada.id, dia_anterior).creado is False

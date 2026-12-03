@@ -30,6 +30,7 @@
 | 0.7 | 01/12/2026 | TT-07: la purga corre a las 02:45 ART (antes del backup de las 03:00). El día 60 se conserva y se purga desde el 61. Los links no necesitan tarea: vencen solos en cada acceso (RN-15). Los datos purgados siguen cifrados en los backups hasta 7 días más (RN-18). |
 | 0.8 | 01/12/2026 | TT-08: el login responde igual con clave mala, usuario inexistente y usuario bloqueado, y tiene tope de 10 intentos por minuto por IP (RF-03). La app redirige http a https y manda HSTS cuando hay un proxy propio (RNF-15); toda respuesta lleva cabeceras de seguridad y `noindex` (RNF-19); `/docs`, `/redoc` y `/openapi.json` están cerrados; los logs no incluyen el detalle de las excepciones (RNF-25). |
 | 0.9 | 03/12/2026 | Tipo de cliente: la hoja de ruta trae una columna opcional "Tipo" (P, C, M, R) que separa los avisos automáticos (P, C) de los manuales (M, R, sin clasificar) (RN-21). |
+| 0.10 | 03/12/2026 | HU-13c, link desde el día anterior: con la ruta todavía sin salir se puede mandar el aviso de "en preparación" con el link de seguimiento; es el único mensaje y el mismo link pasa solo a "salió", "llegando" y "entregado" (RN-22). PROGRAMADA se ve como "Tu pedido está en preparación", sin franja. Un link de parada abierta vence 3 días después del día de la ruta (RN-15). Si el pedido se quita o no se entrega y vuelve a salir otro día, conserva su link. |
 
 ## 1. Introducción
 
@@ -331,14 +332,14 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-07 Enviar aviso al cliente
 
-  - **Precondiciones:** ruta EN_CAMINO; parada con aviso activo, teléfono válido (RN-09) y estado EN_CAMINO o LLEGANDO.
+  - **Precondiciones:** parada con aviso activo, teléfono válido (RN-09) y sin aviso enviado; además, una de dos (RN-22): **ruta PROGRAMADA** de hoy o de un día futuro y parada PROGRAMADA (aviso de "en preparación"), o **ruta EN_CAMINO** y parada EN_CAMINO o LLEGANDO (aviso de "salió", RN-16).
   - **FP:**
 
 <!-- end list -->
 
-1.  El panel muestra la lista "Avisos pendientes" de la ruta, en orden de parada.
+1.  El panel muestra la lista "Avisos de preparación" (ruta sin salir) o "Avisos pendientes" (ruta en camino), en orden de parada.
 2.  El usuario toca "Enviar" en una parada.
-3.  El sistema crea (o reutiliza) el link de seguimiento de esa parada y abre en una pestaña nueva https://wa.me/\<teléfono\>?text=\<mensaje RN-16\>.
+3.  El sistema crea (o reutiliza) el link de seguimiento de esa parada y abre en una pestaña nueva https://wa.me/\<teléfono\>?text=\<mensaje RN-22 o RN-16\>.
 4.  El sistema registra la fecha y hora del aviso y la parada sale de la lista de pendientes.
 
 <!-- end list -->
@@ -421,7 +422,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 |  |  |  |
 | :-: | :-: | :-: |
 | Estado | Significado | Lo ve el cliente como |
-| PROGRAMADA | Está en una ruta que todavía no salió | \*(el cliente todavía no tiene link)\* |
+| PROGRAMADA | Está en una ruta que todavía no salió | "Tu pedido está en preparación" (con la fecha de entrega y sin franja, RN-22) |
 | EN_CAMINO | La ruta salió | "Tu pedido salió" |
 | LLEGANDO | Es la próxima parada del repartidor | "Tu pedido está llegando, sos la próxima entrega" |
 | ENTREGADA | Se entregó | "Entregado" |
@@ -473,13 +474,14 @@ Cada cambio de estado genera un **Evento** inmutable (§16). El estado de una pa
 | **RN-12** | **Próxima parada (LLEGANDO).** En cada ruta EN_CAMINO hay como máximo una parada LLEGANDO. (a) Al marcar la salida, pasa a LLEGANDO la parada abierta (EN_CAMINO) de menor orden guardado. Puede ser orden 0 si se guardó, y los huecos de numeración no afectan la elección. (b) Cuando una parada de orden k pasa a ENTREGADA o NO_ENTREGADA, pasa a LLEGANDO la primera parada abierta con orden mayor que k. Si no hay, se elige la primera abierta con orden menor que k. Si no queda ninguna abierta, no queda ninguna LLEGANDO. Si había otra parada LLEGANDO, vuelve a EN_CAMINO. (c) Si se deshace una acción, se recalcula con la misma regla tomando como k la última parada cerrada de la ruta. |
 | **RN-13** | **Cobro.** Solo las paradas EFECTIVO tienen cobro (SI / NO / SIN_DATO); las demás, NO_APLICA. Si el repartidor marca "Entregado" en una parada EFECTIVO, tiene que contestar "¿Cobraste?". Si la marca el panel, el cobro queda SIN_DATO y se puede editar. |
 | **RN-14** | **Página del cliente.** Muestra: logo y nombre de Casa Gourmet, comprobante, **localidad** (el texto después del último " - " de la dirección; si no hay, se omite), fecha, estado según §10.1, franja y hora de la última actualización. **No muestra** nombre, dirección completa, teléfono, motivo de no entrega, nombre del repartidor ni datos de otros pedidos. |
-| **RN-15** | **Links.** Token aleatorio de al menos 128 bits, en base64url. **Repartidor:** vence a las 23:59:59 ART de la fecha de la ruta, o antes si se regenera. **Seguimiento:** se crea al enviar el primer aviso y vence 3 días después de que la parada llegue a ENTREGADA, NO_ENTREGADA o QUITADA; si la parada vuelve a abrirse, el vencimiento se anula. Un link vencido o revocado responde como "no disponible" (CU-18 FA-1). |
+| **RN-15** | **Links.** Token aleatorio de al menos 128 bits, en base64url. **Repartidor:** vence a las 23:59:59 ART de la fecha de la ruta, o antes si se regenera. **Seguimiento:** se crea al enviar el primer aviso (desde el día anterior, RN-22) y vence 3 días después de que la parada llegue a ENTREGADA, NO_ENTREGADA o QUITADA; mientras la parada siga abierta, vence 3 días después de las 23:59:59 ART de la fecha de la ruta. Si la parada vuelve a abrirse, rige otra vez el vencimiento de la parada abierta. Si la parada se quitó o no se entregó y el mismo pedido (mismo comprobante) vuelve a salir en otra parada, el link vigente pasa a la parada nueva; el de un pedido entregado nunca. Un link vencido o revocado responde como "no disponible" (CU-18 FA-1). |
 | **RN-16** | **Texto del aviso** (aprobado por Alejo el 19/11/2026): ¡Hola {nombre}\\\! Tu pedido de Casa Gourmet ya salió ð Llega hoy {franja}. Podés seguirlo acá: {link}. {nombre} = razón social sin el prefijo "Particular ". {franja} = "entre las HH:MM y las HH:MM" o "durante el día". |
 | **RN-17** | **Texto para el repartidor:** Hola {repartidor}, esta es tu ruta de hoy ({N} entregas): {link}. Tocá Entregado o No pude en cada parada. Si te quedás sin señal, igual funciona. |
 | **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran la dirección, el comentario y la nota de no entrega de la parada. Si el pedido no tiene paradas más nuevas, también se borran su nombre y teléfono. Se conservan comprobante, localidad, fechas, horas, estados, eventos (sin datos personales), forma de pago y cobro. **Borde:** una ruta de hace 60 días se conserva; desde los 61 se purga (igual que la búsqueda de "últimos 60 días"). El día se cuenta en hora de Argentina. El nombre y teléfono del pedido se borran cuando su parada más nueva también cumplió 61 días (un pedido sin paradas, por su fecha de alta). El nombre del repartidor no es dato del cliente y se conserva. Lo borrado sigue cifrado en los backups hasta 7 días más. |
 | **RN-19** | **Hora oficial.** Todas las fechas y horas se guardan en UTC y se muestran en ART, en formato 24 h y dd/mm/aaaa. |
 | **RN-20** | **Hora de un evento del repartidor.** Se usa la hora del celular (ocurrido_en) si cae entre las 00:00 ART del día de la ruta y la hora de recepción en el servidor; si no, se usa la hora de recepción. Las dos se guardan. |
 | **RN-21** | **Tipo de cliente y grupo de aviso.** La hoja de ruta puede traer la columna **Tipo** (se busca por el encabezado "Tipo"; si no hay, la columna B con el encabezado vacío) con una letra: **P** particular, **C** consumidor final, **M** mayorista, **R** revendedor (mayúscula o minúscula, o la palabra completa). Si la columna está vacía, se acepta una marca explícita en el comentario (`[M]`, `(M)` o `Tipo: M`); una letra suelta en el comentario no cuenta. Si la columna y el comentario no coinciden, o la letra no se entiende, la parada queda **sin clasificar**. **Grupo de aviso:** P y C son *automático*; M, R y sin clasificar son *manual* (aviso por wa.me, RN-16). Nunca sale un aviso automático sin una P o una C clara. Falta de tipo es una advertencia de la vista previa, no un error: no impide importar. El tipo se guarda en la parada, se corrige al reimportar y se muestra solo en el panel: ni la página del cliente ni la pantalla del repartidor lo muestran. |
+| **RN-22** | **Un solo aviso y un solo link por cliente** (HU-13c). Cuando la hoja se carga con la ruta todavía sin salir (en general, el día anterior), el aviso de la parada es el de **"en preparación"**: ¡Hola {nombre}! Tu pedido de Casa Gourmet está en preparación y lo entregamos {cuándo}. Acá vas a ver cuándo sale y cuándo llega: {link}. {cuándo} = "hoy", "mañana, {día} dd/mm" o "el {día} dd/mm"; sin franja, porque el horario de la hoja todavía puede cambiar. Es el único mensaje: cuando la ruta sale, la parada que ya lo recibió **no** vuelve a "Avisos pendientes" y no recibe el aviso de "salió"; el mismo link muestra "salió" con la franja, "llegando" y "entregado". El aviso de "salió" (RN-16) queda para las paradas que no recibieron el de preparación. No se manda el de preparación a una ruta de un día que ya pasó. Grupo de aviso según RN-21: el envío automático de P y C queda para HU-13b; mientras tanto, todos van por wa.me. |
 
 ## 12. Requisitos funcionales
 
@@ -667,7 +669,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - CA: con la ruta EN_CAMINO, la muestra tiene 24 avisos pendientes (26 paradas, 2 sin teléfono); al tocar "Enviar" en una parada con teléfono 1100000000 y hora 09:55 se abre WhatsApp con el número 5491100000000 y el texto con la franja "entre las 09:30 y las 11:30".
+  - CA: con la ruta PROGRAMADA, la muestra tiene 24 avisos de preparación; con la ruta EN_CAMINO (y ninguno enviado antes), tiene 24 avisos pendientes (26 paradas, 2 sin teléfono); al tocar "Enviar" en una parada con teléfono 1100000000 y hora 09:55 se abre WhatsApp con el número 5491100000000 y el texto con la franja "entre las 09:30 y las 11:30".
 
 <!-- end list -->
 

@@ -1,15 +1,19 @@
 """HU-13: texto y link del aviso de "salió" (RN-08, RN-09, RN-16). Solo datos ficticios."""
 
-from datetime import time
+from datetime import date, time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from seguimiento.dominio.aviso import (
+    TipoAviso,
+    cuando_se_entrega,
     es_pendiente,
     motivo_no_avisable,
     nombre_para_aviso,
     texto_aviso,
+    texto_aviso_preparacion,
+    tipo_de_aviso,
     url_whatsapp,
 )
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
@@ -84,12 +88,23 @@ def test_el_texto_con_signos_se_codifica_entero() -> None:
     assert url == "https://wa.me/5491100000000?text=a%26b%3Dc%20%23d%20%C2%BFe%3F"
 
 
+HOY = date(2026, 12, 3)  # jueves
+MANANA = date(2026, 12, 4)
+
 BASE = {
     "estado_ruta": EstadoRuta.EN_CAMINO,
     "estado_parada": EstadoParada.EN_CAMINO,
     "telefono": "1100000000",
     "aviso_activo": True,
     "enviado": False,
+    "fecha_ruta": HOY,
+    "hoy": HOY,
+}
+PREPARACION = {
+    **BASE,
+    "estado_ruta": EstadoRuta.PROGRAMADA,
+    "estado_parada": EstadoParada.PROGRAMADA,
+    "fecha_ruta": MANANA,
 }
 
 
@@ -99,11 +114,22 @@ def test_pendiente_si_cumple_todo(estado: EstadoParada) -> None:
     assert motivo_no_avisable(**{**BASE, "estado_parada": estado}) is None
 
 
+@pytest.mark.parametrize("fecha", [HOY, MANANA, date(2026, 12, 7)])
+def test_con_la_ruta_sin_salir_se_avisa_la_preparacion(fecha: date) -> None:
+    """RN-22: la hoja se carga el día anterior (o temprano) y ya se puede mandar el link."""
+    assert es_pendiente(**{**PREPARACION, "fecha_ruta": fecha})
+
+
+def test_tipo_de_aviso_segun_la_ruta() -> None:
+    assert tipo_de_aviso(EstadoRuta.PROGRAMADA) is TipoAviso.PREPARACION
+    assert tipo_de_aviso(EstadoRuta.EN_CAMINO) is TipoAviso.SALIO
+    assert tipo_de_aviso(EstadoRuta.CERRADA) is None
+
+
 @pytest.mark.parametrize(
     ("cambio", "motivo"),
     [
-        ({"estado_ruta": EstadoRuta.PROGRAMADA}, "La ruta todavía no salió o ya se cerró"),
-        ({"estado_ruta": EstadoRuta.CERRADA}, "La ruta todavía no salió o ya se cerró"),
+        ({"estado_ruta": EstadoRuta.CERRADA}, "La ruta ya se cerró"),
         ({"estado_parada": EstadoParada.ENTREGADA}, "La parada ya no está en camino"),
         ({"estado_parada": EstadoParada.NO_ENTREGADA}, "La parada ya no está en camino"),
         ({"estado_parada": EstadoParada.QUITADA}, "La parada ya no está en camino"),
@@ -117,3 +143,51 @@ def test_no_pendiente_y_por_que(cambio: dict[str, object], motivo: str) -> None:
     datos = {**BASE, **cambio}
     assert not es_pendiente(**datos)  # type: ignore[arg-type]
     assert motivo_no_avisable(**datos) == motivo  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("cambio", "motivo"),
+    [
+        ({"fecha_ruta": date(2026, 12, 2)}, "La ruta es de un día que ya pasó"),
+        ({"estado_parada": EstadoParada.QUITADA}, "La parada ya no está programada"),
+        ({"telefono": None}, "La parada no tiene un teléfono válido"),
+        ({"aviso_activo": False}, "El aviso de esta parada está desactivado"),
+        # Ya recibió el de preparación: cuando la ruta sale, no recibe el de "salió" (RN-22).
+        ({"enviado": True}, "El aviso de esta parada ya se envió"),
+        ({"enviado": True, "estado_ruta": EstadoRuta.EN_CAMINO,
+          "estado_parada": EstadoParada.EN_CAMINO}, "El aviso de esta parada ya se envió"),
+    ],
+)  # fmt: skip
+def test_preparacion_no_pendiente_y_por_que(cambio: dict[str, object], motivo: str) -> None:
+    datos = {**PREPARACION, **cambio}
+    assert not es_pendiente(**datos)  # type: ignore[arg-type]
+    assert motivo_no_avisable(**datos) == motivo  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("fecha", "texto"),
+    [
+        (HOY, "hoy"),
+        (MANANA, "mañana, viernes 04/12"),
+        (date(2026, 12, 7), "el lunes 07/12"),
+        (date(2026, 12, 6), "el domingo 06/12"),
+    ],
+)
+def test_cuando_se_entrega(fecha: date, texto: str) -> None:
+    assert cuando_se_entrega(fecha, HOY) == texto
+
+
+def test_texto_de_preparacion() -> None:
+    texto = texto_aviso_preparacion("Juana Ficticia", MANANA, HOY, LINK)
+    assert texto == (
+        "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación y lo entregamos "
+        f"mañana, viernes 04/12. Acá vas a ver cuándo sale y cuándo llega: {LINK}"
+    )
+
+
+def test_texto_de_preparacion_sin_nombre_sin_horario_y_link_al_final() -> None:
+    texto = texto_aviso_preparacion(None, HOY, HOY, LINK)
+    assert texto.startswith("¡Hola! Tu pedido de Casa Gourmet está en preparación")
+    assert "entre las" not in texto and "durante el día" not in texto
+    assert texto.endswith(LINK)
+    assert all(ord(c) <= 0xFFFF for c in texto)

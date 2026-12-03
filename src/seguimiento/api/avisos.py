@@ -1,4 +1,6 @@
-"""Avisos de "salió" al cliente desde el panel (HU-13; SRS CU-07, RF-23, RF-24, §14.2).
+"""Avisos al cliente desde el panel (HU-13, HU-13c; SRS CU-07, RF-23, RF-24, RN-22, §14.2).
+
+Ruta sin salir: aviso de "en preparación". Ruta en camino: aviso de "salió". Uno por parada.
 
 Todo vive detrás de la sesión del panel (RF-01) y los cambios exigen CSRF:
 
@@ -35,10 +37,12 @@ class CambioActivo(BaseModel):
 
 
 @router.get("/rutas/{ruta_id}")
-def get_pendientes(ruta_id: int, sesion: SesionDep, response: Response) -> dict[str, Any]:
+def get_pendientes(
+    ruta_id: int, sesion: SesionDep, ahora: RelojDep, response: Response
+) -> dict[str, Any]:
     """Lista "Avisos pendientes" de la ruta (RF-23)."""
     try:
-        pendientes = avisos_pendientes(sesion, ruta_id)
+        pendientes = avisos_pendientes(sesion, ruta_id, ahora)
     except LookupError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     response.headers["Cache-Control"] = "no-store"
@@ -54,6 +58,7 @@ def get_pendientes(ruta_id: int, sesion: SesionDep, response: Response) -> dict[
                 "localidad": p.localidad,
                 "estado": p.estado.value,
                 "franja": p.franja,
+                "tipo": p.tipo.value,
             }
             for p in pendientes
         ],
@@ -79,6 +84,7 @@ def post_enviar(
         "url_whatsapp": aviso.url_whatsapp,
         "texto": aviso.texto,
         "enviado": f"{a_art(aviso.enviado_en):%H:%M}",
+        "tipo": aviso.tipo.value,
     }
 
 

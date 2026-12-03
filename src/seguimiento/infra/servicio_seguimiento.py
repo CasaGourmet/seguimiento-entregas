@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from seguimiento.dominio.entidades import TipoLink
+from seguimiento.dominio.entidades import EstadoParada, TipoLink
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.links import generar_token
 from seguimiento.dominio.seguimiento import (
@@ -54,11 +54,44 @@ def _vigente(sesion: Session, link: LinkAcceso, ahora: datetime) -> bool:
     return seguimiento_vigente(link.revocado_en, vence, ahora)
 
 
+# De estas paradas el link se puede pasar a otra parada del mismo pedido (RN-22): la quitaron de
+# una hoja o no se pudo entregar, y el pedido vuelve a salir otro día. Una ENTREGADA nunca.
+_ESTADOS_QUE_CEDEN_EL_LINK = frozenset({EstadoParada.QUITADA, EstadoParada.NO_ENTREGADA})
+
+
+def _link_de_otro_dia(sesion: Session, parada_id: int, ahora: datetime) -> LinkAcceso | None:
+    """Si el pedido ya tenía link en otra parada que se cayó, lo pasa a esta (RN-22).
+
+    Así, si el pedido se mueve de día o se reprograma, el cliente sigue con el mismo link y la
+    página pasa sola a mostrar la fecha nueva. Solo se pasa un link todavía vigente.
+    """
+    parada = sesion.get(Parada, parada_id)
+    assert parada is not None
+    candidatos = sesion.scalars(
+        select(LinkAcceso)
+        .join(Parada, Parada.id == LinkAcceso.parada_id)
+        .where(
+            LinkAcceso.tipo == TipoLink.SEGUIMIENTO,
+            Parada.pedido_id == parada.pedido_id,
+            Parada.id != parada_id,
+            Parada.estado.in_(_ESTADOS_QUE_CEDEN_EL_LINK),
+        )
+        .order_by(LinkAcceso.id.desc())
+    )
+    for link in candidatos:
+        if _vigente(sesion, link, ahora):
+            link.parada_id = parada_id
+            sesion.flush()
+            return link
+    return None
+
+
 def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:
     """El link vigente de la parada; si no tiene, crea uno (RN-15). Un link por parada.
 
     Lo usa el panel (y después el aviso de HU-13): mandar el aviso dos veces no cambia el link
-    que el cliente ya tiene.
+    que el cliente ya tiene. Si el pedido ya tenía link en una parada que se cayó (quitada o no
+    entregada), se reutiliza ese (RN-22).
     """
     if sesion.get(Parada, parada_id) is None:
         raise LookupError(f"No existe la parada {parada_id}")
@@ -70,6 +103,9 @@ def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> Lin
     for link in existentes:
         if _vigente(sesion, link, ahora):
             return LinkDeSeguimiento(link=link, creado=False)
+    movido = _link_de_otro_dia(sesion, parada_id, ahora)
+    if movido is not None:
+        return LinkDeSeguimiento(link=movido, creado=False)
     link = LinkAcceso(tipo=TipoLink.SEGUIMIENTO, token=generar_token(), parada_id=parada_id)
     sesion.add(link)
     sesion.flush()

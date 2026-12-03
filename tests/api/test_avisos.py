@@ -1,4 +1,4 @@
-"""HU-13: avisos de "salió" desde el panel, con sesión y Postgres reales. Datos ficticios."""
+"""HU-13 y HU-13c: avisos al cliente desde el panel, con sesión y Postgres reales. Ficticios."""
 
 import re
 from collections.abc import Iterator
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
 from seguimiento.api.paradas import ahora
-from seguimiento.dominio.entidades import EstadoParada, OrigenEvento, TipoLink
+from seguimiento.dominio.entidades import EstadoParada, MotivoNoEntrega, OrigenEvento, TipoLink
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import LinkAcceso, Parada, Pedido, Ruta, Usuario
 from seguimiento.infra.servicio_acceso import crear_usuario
@@ -66,10 +66,12 @@ def entrar(cliente: TestClient) -> dict[str, str]:
     return {"X-CSRF-Token": token}
 
 
-def crear_ruta(engine: Engine, clientes: list[dict[str, Any]], salir: bool = True) -> list[int]:
-    """Ruta ficticia del 19/11; devuelve los ids de parada en orden."""
+def crear_ruta(
+    engine: Engine, clientes: list[dict[str, Any]], salir: bool = True, fecha: date = DIA
+) -> list[int]:
+    """Ruta ficticia (del 19/11 si no se dice otra fecha); devuelve los ids de parada en orden."""
     with Session(engine) as s:
-        ruta = Ruta(fecha=DIA, repartidor=f"Repartidor Ficticio {next(_NUMEROS)}")
+        ruta = Ruta(fecha=fecha, repartidor=f"Repartidor Ficticio {next(_NUMEROS)}")
         s.add(ruta)
         s.flush()
         ids = []
@@ -119,13 +121,17 @@ def test_con_la_hoja_de_26_paradas_hay_24_avisos_pendientes(
     with Session(engine) as s:
         ruta = s.scalars(select(Ruta)).one()
         ruta_id = ruta.id
-    assert pendientes(cliente, ruta_id) == []  # la ruta todavía no salió
+    # Ruta sin salir: los mismos 24 están pendientes, pero del aviso de preparación (RN-22).
+    antes = cliente.get(f"/api/panel/avisos/rutas/{ruta_id}").json()
+    assert antes["total"] == 24
+    assert {p["tipo"] for p in antes["pendientes"]} == {"PREPARACION"}
     assert (
         cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/salida", headers=csrf).status_code == 204
     )
 
     r = cliente.get(f"/api/panel/avisos/rutas/{ruta_id}").json()
     assert r["total"] == 24
+    assert {p["tipo"] for p in r["pendientes"]} == {"SALIO"}
     ordenes = [p["orden"] for p in r["pendientes"]]
     assert ordenes == sorted(ordenes) and 8 not in ordenes and 22 not in ordenes
     tablero = cliente.get("/api/panel/tablero?fecha=2026-11-19").json()["rutas"][0]
@@ -231,17 +237,159 @@ def test_desactivar_y_activar_por_parada(cliente: TestClient, engine: Engine) ->
     assert ya.status_code == 409
 
 
-def test_antes_de_salir_se_puede_desactivar_pero_no_enviar(
-    cliente: TestClient, engine: Engine
-) -> None:
+MANANA = date(2026, 11, 20)  # viernes; AHORA es el jueves 19/11
+
+
+def _token(engine: Engine, parada_id: int) -> str:
+    with Session(engine) as s:
+        return s.scalars(select(LinkAcceso.token).where(LinkAcceso.parada_id == parada_id)).one()
+
+
+def test_antes_de_salir_se_puede_desactivar(cliente: TestClient, engine: Engine) -> None:
     (parada_id,) = crear_ruta(engine, [{}], salir=False)
     csrf = entrar(cliente)
-    r = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf)
-    assert (r.status_code, r.json()["detail"]) == (409, "La ruta todavía no salió o ya se cerró")
     url = f"/api/panel/avisos/paradas/{parada_id}/activo"
     assert cliente.put(url, json={"activo": False}, headers=csrf).status_code == 204
     with Session(engine) as s:
         assert s.get(Parada, parada_id).aviso_activo is False  # type: ignore[union-attr]
+    r = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf)
+    assert (r.status_code, r.json()["detail"]) == (409, "El aviso de esta parada está desactivado")
+
+
+def test_preparacion_el_dia_anterior_manda_el_link_sin_horario(
+    cliente: TestClient, engine: Engine
+) -> None:
+    """RN-22: con la hoja de mañana cargada, el aviso dice "en preparación" y lleva el link."""
+    (parada_id,) = crear_ruta(
+        engine,
+        [{"hora": hora(9, 55), "nombre": "Particular Juana Ficticia", "telefono": "1100000000"}],
+        salir=False,
+        fecha=MANANA,
+    )
+    csrf = entrar(cliente)
+    ruta_id = ruta_de(engine, parada_id)
+    assert pendientes(cliente, ruta_id) == [parada_id]
+    r = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf)
+    assert r.status_code == 200, r.text
+    datos = r.json()
+    token = _token(engine, parada_id)
+    assert datos["tipo"] == "PREPARACION"
+    assert datos["texto"] == (
+        "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación y lo entregamos "
+        f"mañana, viernes 20/11. Acá vas a ver cuándo sale y cuándo llega: {BASE}/s/{token}"
+    )
+    assert pendientes(cliente, ruta_id) == []
+
+    vista = cliente.get(f"/api/seguimiento/{token}").json()
+    assert vista["estado"] == "PROGRAMADA"
+    assert vista["estado_texto"] == "Tu pedido está en preparación"
+    assert vista["fecha"] == "20/11/2026"
+    assert vista["franja"] is None
+
+    assert "Avisos de preparación" in cliente.get("/tablero").text
+    tablero = cliente.get("/api/panel/tablero?fecha=2026-11-20").json()["rutas"][0]
+    assert tablero["paradas"][0]["aviso"] == "ENVIADO"
+    assert tablero["avisos_pendientes"] == 0
+
+
+def test_con_preparacion_enviada_al_salir_no_hay_segundo_aviso_y_el_link_es_el_mismo(
+    cliente: TestClient, engine: Engine
+) -> None:
+    """Un solo mensaje por cliente: el link de preparación pasa solo a "salió" (RN-22)."""
+    ids = crear_ruta(engine, [{"hora": hora(10, 0)}, {"hora": hora(11, 0)}], salir=False)
+    csrf = entrar(cliente)
+    ruta_id = ruta_de(engine, ids[0])
+    assert (
+        cliente.post(f"/api/panel/avisos/paradas/{ids[0]}/enviar", headers=csrf).json()["tipo"]
+        == "PREPARACION"
+    )
+    token = _token(engine, ids[0])
+    assert cliente.get(f"/api/seguimiento/{token}").json()["estado"] == "PROGRAMADA"
+
+    assert (
+        cliente.post(f"/api/panel/tablero/rutas/{ruta_id}/salida", headers=csrf).status_code == 204
+    )
+    # Solo queda pendiente la parada que no recibió el de preparación, y con el de "salió".
+    r = cliente.get(f"/api/panel/avisos/rutas/{ruta_id}").json()
+    assert [(p["parada_id"], p["tipo"]) for p in r["pendientes"]] == [(ids[1], "SALIO")]
+    otra = cliente.post(f"/api/panel/avisos/paradas/{ids[0]}/enviar", headers=csrf)
+    assert (otra.status_code, otra.json()["detail"]) == (
+        409,
+        "El aviso de esta parada ya se envió",
+    )
+    vista = cliente.get(f"/api/seguimiento/{token}").json()
+    assert vista["estado"] in ("EN_CAMINO", "LLEGANDO")
+    assert vista["franja"] is not None
+    with Session(engine) as s:
+        links = s.scalars(select(LinkAcceso).where(LinkAcceso.parada_id == ids[0])).all()
+        assert [link.token for link in links] == [token]
+
+
+def test_ruta_sin_salir_de_un_dia_que_ya_paso_no_se_avisa(
+    cliente: TestClient, engine: Engine
+) -> None:
+    (parada_id,) = crear_ruta(engine, [{}], salir=False, fecha=date(2026, 11, 18))
+    csrf = entrar(cliente)
+    assert pendientes(cliente, ruta_de(engine, parada_id)) == []
+    r = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf)
+    assert (r.status_code, r.json()["detail"]) == (409, "La ruta es de un día que ya pasó")
+
+
+@pytest.mark.parametrize("como_se_cae", [EstadoParada.QUITADA, EstadoParada.NO_ENTREGADA])
+def test_si_el_pedido_pasa_a_otro_dia_sigue_con_el_mismo_link(
+    cliente: TestClient, engine: Engine, como_se_cae: EstadoParada
+) -> None:
+    """Quitado de una hoja (o no entregado) y cargado en la de otro día: mismo link (RN-22)."""
+    (vieja,) = crear_ruta(engine, [{}], salir=como_se_cae is EstadoParada.NO_ENTREGADA)
+    csrf = entrar(cliente)
+    assert (
+        cliente.post(f"/api/panel/avisos/paradas/{vieja}/enviar", headers=csrf).status_code == 200
+    )
+    token = _token(engine, vieja)
+    with Session(engine) as s:
+        if como_se_cae is EstadoParada.QUITADA:  # la reimportación de la hoja la quita
+            cambiar_estado(s, vieja, como_se_cae, OrigenEvento.IMPORTACION, AHORA)
+        else:
+            cambiar_estado(
+                s, vieja, como_se_cae, OrigenEvento.PANEL, AHORA, motivo=MotivoNoEntrega.OTRO
+            )
+        pedido_id = s.get(Parada, vieja).pedido_id  # type: ignore[union-attr]
+        ruta = Ruta(fecha=MANANA, repartidor="Repartidor Ficticio Otro Día")
+        s.add(ruta)
+        s.flush()
+        nueva = alta_parada(s, ruta.id, pedido_id, 1, AHORA).id
+        s.get(Parada, nueva).aviso_activo = True  # type: ignore[union-attr]
+        s.commit()
+
+    # El aviso de la parada nueva queda pendiente (hay que contarle la fecha nueva) pero
+    # manda el mismo link, que ahora muestra el día nuevo.
+    assert pendientes(cliente, ruta_de(engine, nueva)) == [nueva]
+    r = cliente.post(f"/api/panel/avisos/paradas/{nueva}/enviar", headers=csrf).json()
+    assert r["texto"].endswith(f"{BASE}/s/{token}")
+    vista = cliente.get(f"/api/seguimiento/{token}").json()
+    assert (vista["estado"], vista["fecha"]) == ("PROGRAMADA", "20/11/2026")
+    with Session(engine) as s:
+        assert s.scalars(select(LinkAcceso)).all()[0].parada_id == nueva
+        assert len(s.scalars(select(LinkAcceso)).all()) == 1
+
+
+def test_un_pedido_entregado_no_cede_su_link(cliente: TestClient, engine: Engine) -> None:
+    (vieja,) = crear_ruta(engine, [{}])
+    csrf = entrar(cliente)
+    cliente.post(f"/api/panel/avisos/paradas/{vieja}/enviar", headers=csrf)
+    token = _token(engine, vieja)
+    with Session(engine) as s:
+        cambiar_estado(s, vieja, EstadoParada.ENTREGADA, OrigenEvento.PANEL, AHORA)
+        pedido_id = s.get(Parada, vieja).pedido_id  # type: ignore[union-attr]
+        ruta = Ruta(fecha=MANANA, repartidor="Repartidor Ficticio Otro Día")
+        s.add(ruta)
+        s.flush()
+        nueva = alta_parada(s, ruta.id, pedido_id, 1, AHORA).id
+        s.get(Parada, nueva).aviso_activo = True  # type: ignore[union-attr]
+        s.commit()
+    r = cliente.post(f"/api/panel/avisos/paradas/{nueva}/enviar", headers=csrf).json()
+    assert not r["texto"].endswith(token)
+    assert cliente.get(f"/api/seguimiento/{token}").json()["estado"] == "ENTREGADA"
 
 
 def test_una_parada_entregada_sale_de_pendientes_y_no_se_avisa(

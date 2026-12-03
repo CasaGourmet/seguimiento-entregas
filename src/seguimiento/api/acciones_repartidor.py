@@ -2,7 +2,9 @@
 
 `POST /api/repartidor/{token}/paradas/{parada_id}/estado` registra el resultado de una parada
 (ENTREGADA, con "¿Cobraste?" si es efectivo, o NO_ENTREGADA con motivo) y responde la ruta tal
-como la ve el celular, con la siguiente parada ya en LLEGANDO (RN-12).
+como la ve el celular, con la siguiente parada ya en LLEGANDO (RN-12). Con `estado` LLEGANDO es
+"Voy a esta" (RN-12 bis): el repartidor elige esa parada como la próxima y la que estaba
+LLEGANDO vuelve a EN_CAMINO; si ya era la próxima responde 200 con `repetida` True.
 
 Cómo debe tratar el celular cada respuesta (base para el deshacer de HU-11 y la cola sin señal
 de HU-12):
@@ -54,7 +56,8 @@ router = APIRouter(
 
 
 class ResultadoDeEntrega(CambioDeParada):
-    estado: Literal[EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA]
+    # LLEGANDO es "Voy a esta" (RN-12 bis): elige esta parada como la próxima.
+    estado: Literal[EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA, EstadoParada.LLEGANDO]
     cobrado: StrictBool | None = None
     nota: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -67,8 +70,10 @@ class ResultadoDeEntrega(CambioDeParada):
             raise ValueError("El motivo Otro exige una nota")
         if self.estado is EstadoParada.ENTREGADA and self.nota is not None:
             raise ValueError("La nota solo corresponde a una no entrega")
-        if self.estado is EstadoParada.NO_ENTREGADA and self.cobrado is not None:
+        if self.estado is not EstadoParada.ENTREGADA and self.cobrado is not None:
             raise ValueError("El cobro solo corresponde a una entrega")
+        if self.estado is EstadoParada.LLEGANDO and self.nota is not None:
+            raise ValueError("La nota solo corresponde a una no entrega")
         return self
 
 

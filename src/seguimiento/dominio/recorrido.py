@@ -21,10 +21,16 @@ from seguimiento.dominio.eventos import (
     crear_evento,
     estado_actual,
 )
+from seguimiento.dominio.maquina_estados import TransicionInvalida
 from seguimiento.dominio.proxima_parada import ParadaAbierta, cambios_llegando
 
 _CERRADAS = (EstadoParada.ENTREGADA, EstadoParada.NO_ENTREGADA)
 _ABIERTAS = (EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO)
+
+
+def _es_voy_a_esta(evento: Evento) -> bool:
+    """El repartidor eligió esta parada como la próxima (RN-12 bis)."""
+    return evento.origen is OrigenEvento.REPARTIDOR and evento.estado_nuevo is EstadoParada.LLEGANDO
 
 
 class RutaYaSalio(ValueError):
@@ -226,7 +232,10 @@ class Recorrido:
         objetivo = self.eventos[posicion]
         if objetivo.origen is not OrigenEvento.REPARTIDOR or objetivo.estado_nuevo not in _CERRADAS:
             raise DeshacerNoPermitido("Solo se deshace un Entregado o No entregado del repartidor")
-        despues = {e.origen for e in self.eventos[posicion + 1 :]} - {OrigenEvento.AUTOMATICO}
+        # Un "Voy a esta" posterior no traba el deshacer: no cierra ni corrige nada.
+        despues = {e.origen for e in self.eventos[posicion + 1 :] if not _es_voy_a_esta(e)} - {
+            OrigenEvento.AUTOMATICO
+        }
         if despues - {OrigenEvento.REPARTIDOR}:
             raise DeshacerEnConflicto(
                 "La oficina ya cambió la ruta: ya no se puede deshacer desde el celular"
@@ -241,6 +250,51 @@ class Recorrido:
             ocurrido_en=ocurrido_en,
             id_accion=id_accion,
         )
+
+    def voy_a_esta(
+        self,
+        parada_id: int,
+        recibido_en: datetime,
+        *,
+        ocurrido_en: datetime | None = None,
+        id_accion: UUID | None = None,
+    ) -> list[Evento]:
+        """RN-12 bis: el repartidor toca "Voy a esta" y esa parada pasa a ser la LLEGANDO.
+
+        La que estaba LLEGANDO vuelve a EN_CAMINO con un evento AUTOMATICO, que se registra
+        antes, así nunca hay dos LLEGANDO a la vez. Si la parada ya es la LLEGANDO no cambia
+        nada y devuelve []. Solo sirve con la ruta en camino y la parada EN_CAMINO; si no,
+        lanza `TransicionInvalida` sin cambiar nada.
+        """
+        if self.estado(parada_id) is EstadoParada.LLEGANDO:
+            return []
+        if not self._salio:
+            raise TransicionInvalida("La ruta todavía no salió")
+        elegida = crear_evento(  # valida antes de tocar nada
+            self.historial(parada_id),
+            parada_id=parada_id,
+            hacia=EstadoParada.LLEGANDO,
+            origen=OrigenEvento.REPARTIDOR,
+            recibido_en=recibido_en,
+            fecha_ruta=self.fecha_ruta,
+            ocurrido_en=ocurrido_en,
+            id_accion=id_accion,
+        )
+        nuevos = [
+            crear_evento(
+                self.historial(pid),
+                parada_id=pid,
+                hacia=EstadoParada.EN_CAMINO,
+                origen=OrigenEvento.AUTOMATICO,
+                recibido_en=recibido_en,
+                fecha_ruta=self.fecha_ruta,
+            )
+            for pid in self.paradas
+            if self.estado(pid) is EstadoParada.LLEGANDO
+        ]
+        nuevos.append(elegida)
+        self.eventos.extend(nuevos)
+        return nuevos
 
     # --- internos --------------------------------------------------------
 
@@ -259,10 +313,30 @@ class Recorrido:
                 return self.paradas[evento.parada_id]
         return None
 
+    def _elegida_a_mano(self) -> int | None:
+        """La parada que el repartidor eligió con "Voy a esta" después del último cierre vigente.
+
+        Un cierre que se deshizo no cuenta (la parada ya no está cerrada). Si después de elegirla
+        se cerró otra parada, la elección ya no vale y RN-12 vuelve al orden de la hoja.
+        """
+        for evento in reversed(self.eventos):
+            if _es_voy_a_esta(evento):
+                if self.estado(evento.parada_id) is EstadoParada.LLEGANDO:
+                    return evento.parada_id
+                return None
+            if (
+                evento.estado_nuevo in _CERRADAS
+                and evento.estado_anterior is not evento.estado_nuevo
+                and self.estado(evento.parada_id) in _CERRADAS
+            ):
+                return None
+        return None
+
     def _aplicar_rn12(self, recibido_en: datetime) -> list[Evento]:
         fotos = [ParadaAbierta(pid, orden, self.estado(pid)) for pid, orden in self.paradas.items()]
         nuevos = []
-        for parada_id, hacia in cambios_llegando(fotos, self._orden_ultima_cerrada()):
+        cambios = cambios_llegando(fotos, self._orden_ultima_cerrada(), self._elegida_a_mano())
+        for parada_id, hacia in cambios:
             evento = crear_evento(
                 self.historial(parada_id),
                 parada_id=parada_id,

@@ -15,7 +15,8 @@ _ABIERTAS = (E.EN_CAMINO, E.LLEGANDO)
 TRANSICIONES: dict[tuple[EstadoParada | None, EstadoParada], frozenset[OrigenEvento]] = {
     (None, E.PROGRAMADA): frozenset({O.IMPORTACION}),
     (E.PROGRAMADA, E.EN_CAMINO): frozenset({O.PANEL, O.AUTOMATICO, O.IMPORTACION}),
-    (E.EN_CAMINO, E.LLEGANDO): frozenset({O.AUTOMATICO}),
+    # "Voy a esta": el repartidor elige otra parada como la próxima (RN-12 bis).
+    (E.EN_CAMINO, E.LLEGANDO): frozenset({O.AUTOMATICO, O.REPARTIDOR}),
     (E.LLEGANDO, E.EN_CAMINO): frozenset({O.AUTOMATICO}),
     **{(d, h): frozenset({O.REPARTIDOR, O.PANEL}) for d in _ABIERTAS for h in _CIERRES},
     **{(d, E.EN_CAMINO): frozenset({O.REPARTIDOR, O.PANEL}) for d in _CIERRES},

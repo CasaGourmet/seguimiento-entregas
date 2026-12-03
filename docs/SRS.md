@@ -31,6 +31,7 @@
 | 0.8 | 01/12/2026 | TT-08: el login responde igual con clave mala, usuario inexistente y usuario bloqueado, y tiene tope de 10 intentos por minuto por IP (RF-03). La app redirige http a https y manda HSTS cuando hay un proxy propio (RNF-15); toda respuesta lleva cabeceras de seguridad y `noindex` (RNF-19); `/docs`, `/redoc` y `/openapi.json` están cerrados; los logs no incluyen el detalle de las excepciones (RNF-25). |
 | 0.9 | 03/12/2026 | Tipo de cliente: la hoja de ruta trae una columna opcional "Tipo" (P, C, M, R) que separa los avisos automáticos (P, C) de los manuales (M, R, sin clasificar) (RN-21). |
 | 0.10 | 03/12/2026 | HU-13c, link desde el día anterior: con la ruta todavía sin salir se puede mandar el aviso de "en preparación" con el link de seguimiento; es el único mensaje y el mismo link pasa solo a "salió", "llegando" y "entregado" (RN-22). PROGRAMADA se ve como "Tu pedido está en preparación", sin franja. Un link de parada abierta vence 3 días después del día de la ruta (RN-15). Si el pedido se quita o no se entrega y vuelve a salir otro día, conserva su link. |
+| 0.11 | 03/12/2026 | HU-22, "Voy a esta": el repartidor puede elegir a mano cuál es la próxima parada (CU-14b, RN-12 bis). LLEGANDO sigue siendo automático; la elección vale hasta que se cierra otra parada. |
 
 ## 1. Introducción
 
@@ -390,6 +391,13 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
   - Igual que CU-13, pero con "No entregado". El repartidor elige el motivo (No responde / Dirección incorrecta o no encontrada / Rechazó el pedido / Otro). Si elige "Otro", la nota es obligatoria. El panel muestra la alerta de CU-09.
 
+#### CU-14b Elegir la próxima parada ("Voy a esta")
+
+  - **FP:** en una parada abierta que no es la LLEGANDO, el repartidor toca "Voy a esta". La parada pasa a LLEGANDO con origen REPARTIDOR y la que estaba LLEGANDO vuelve a EN_CAMINO con un evento AUTOMATICO, registrado antes, así nunca hay dos LLEGANDO. La pantalla lo muestra al instante y, sin señal, lo guarda en la cola como cualquier otra acción (CU-17). El panel y la página del cliente lo ven sin hacer nada más.
+  - **FA-1:** si la ruta todavía no salió, se registra la salida automática primero (CU-05 FA-1).
+  - **FA-2:** si la parada ya es la LLEGANDO, no se registra nada. Si ya está cerrada, se rechaza como conflicto (CU-17 FA-1).
+  - No tiene "Deshacer": para volver atrás se toca "Voy a esta" en la parada que corresponde. No impide deshacer la última entrega (CU-15).
+
 #### CU-15 Deshacer última acción
 
   - **FP:** dentro de los 2 minutos desde que el repartidor tocó el botón (según el reloj del celular), toca "Deshacer". Si la acción todavía no se envió, se borra de la cola. Si ya se envió, se envía un evento de deshacer y la parada vuelve a EN_CAMINO; RN-12 se recalcula. El servidor verifica el plazo con la hora del celular de las dos acciones (RN-20) y acepta hasta 30 segundos de tolerancia. El repartidor solo deshace su propia acción: si el panel ya corrigió el estado, el servidor la rechaza como conflicto (CU-17 FA-1). El panel corrige siempre, sin plazo (CU-10).
@@ -441,6 +449,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 | — | PROGRAMADA | Importación | Alta de la parada |
 | PROGRAMADA | EN_CAMINO | Panel / automático / importación | "Salió" (CU-05); o parada nueva que llega por una reimportación a una ruta que ya salió (CU-03) |
 | EN_CAMINO | LLEGANDO | Automático | RN-12 |
+| EN_CAMINO | LLEGANDO | Repartidor | "Voy a esta" (CU-14b, RN-12 bis) |
 | LLEGANDO | EN_CAMINO | Automático | RN-12 eligió otra parada |
 | EN_CAMINO, LLEGANDO | ENTREGADA | Repartidor / panel | CU-13, CU-12, CU-10 |
 | EN_CAMINO, LLEGANDO | NO_ENTREGADA | Repartidor / panel | Motivo obligatorio |
@@ -471,7 +480,7 @@ Cada cambio de estado genera un **Evento** inmutable (§16). El estado de una pa
 | **RN-09** | **Teléfono válido.** Se quitan los caracteres que no son dígitos. Si empieza con 54, se quita; si después empieza con 9, se quita; si empieza con 0, se quita; si contiene 15 justo después de un código de área de 2 a 4 dígitos y el total es de 12 dígitos, se quita ese 15. El resultado debe tener **exactamente 10 dígitos**. Para WhatsApp se usa 549 + esos 10 dígitos. |
 | **RN-10** | **Franja.** Con hora aproximada h: inicio = h − 30 min y fin = h + 90 min, cada uno redondeado al múltiplo de 30 minutos más cercano (los empates, hacia arriba). Ejemplo: 10:50 → 10:30 a 12:30. Sin hora aproximada, la franja es "durante el día". |
 | **RN-11** | **Restricciones horarias del comentario** ("antes de 12 hs") **no** modifican la franja; solo se le muestran al repartidor. |
-| **RN-12** | **Próxima parada (LLEGANDO).** En cada ruta EN_CAMINO hay como máximo una parada LLEGANDO. (a) Al marcar la salida, pasa a LLEGANDO la parada abierta (EN_CAMINO) de menor orden guardado. Puede ser orden 0 si se guardó, y los huecos de numeración no afectan la elección. (b) Cuando una parada de orden k pasa a ENTREGADA o NO_ENTREGADA, pasa a LLEGANDO la primera parada abierta con orden mayor que k. Si no hay, se elige la primera abierta con orden menor que k. Si no queda ninguna abierta, no queda ninguna LLEGANDO. Si había otra parada LLEGANDO, vuelve a EN_CAMINO. (c) Si se deshace una acción, se recalcula con la misma regla tomando como k la última parada cerrada de la ruta. |
+| **RN-12** | **Próxima parada (LLEGANDO).** En cada ruta EN_CAMINO hay como máximo una parada LLEGANDO. (a) Al marcar la salida, pasa a LLEGANDO la parada abierta (EN_CAMINO) de menor orden guardado. Puede ser orden 0 si se guardó, y los huecos de numeración no afectan la elección. (b) Cuando una parada de orden k pasa a ENTREGADA o NO_ENTREGADA, pasa a LLEGANDO la primera parada abierta con orden mayor que k. Si no hay, se elige la primera abierta con orden menor que k. Si no queda ninguna abierta, no queda ninguna LLEGANDO. Si había otra parada LLEGANDO, vuelve a EN_CAMINO. (c) Si se deshace una acción, se recalcula con la misma regla tomando como k la última parada cerrada de la ruta. **RN-12 bis:** si el repartidor eligió una parada con "Voy a esta" (CU-14b) después del último cierre vigente y sigue abierta, esa es la LLEGANDO aunque no le toque por orden. Al cerrarse cualquier parada, vuelve a mandar (b). |
 | **RN-13** | **Cobro.** Solo las paradas EFECTIVO tienen cobro (SI / NO / SIN_DATO); las demás, NO_APLICA. Si el repartidor marca "Entregado" en una parada EFECTIVO, tiene que contestar "¿Cobraste?". Si la marca el panel, el cobro queda SIN_DATO y se puede editar. |
 | **RN-14** | **Página del cliente.** Muestra: logo y nombre de Casa Gourmet, comprobante, **localidad** (el texto después del último " - " de la dirección; si no hay, se omite), fecha, estado según §10.1, franja y hora de la última actualización. **No muestra** nombre, dirección completa, teléfono, motivo de no entrega, nombre del repartidor ni datos de otros pedidos. |
 | **RN-15** | **Links.** Token aleatorio de al menos 128 bits, en base64url. **Repartidor:** vence a las 23:59:59 ART de la fecha de la ruta, o antes si se regenera. **Seguimiento:** se crea al enviar el primer aviso (desde el día anterior, RN-22) y vence 3 días después de que la parada llegue a ENTREGADA, NO_ENTREGADA o QUITADA; mientras la parada siga abierta, vence 3 días después de las 23:59:59 ART de la fecha de la ruta. Si la parada vuelve a abrirse, rige otra vez el vencimiento de la parada abierta. Si la parada se quitó o no se entregó y el mismo pedido (mismo comprobante) vuelve a salir en otra parada, el link vigente pasa a la parada nueva; el de un pedido entregado nunca. Un link vencido o revocado responde como "no disponible" (CU-18 FA-1). |

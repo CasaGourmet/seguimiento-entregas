@@ -33,10 +33,15 @@ from seguimiento.dominio.tablero import (
     TEXTO_AVISO,
     TEXTO_ESTADO,
     EstadoAviso,
+    grupo_tablero,
+    insignia_tipo,
     ordenes_faltantes,
     resumen_estados,
+    sin_clasificar,
     texto_ordenes_faltantes,
     texto_pago,
+    texto_sin_clasificar,
+    texto_tipo,
 )
 from seguimiento.dominio.tiempo import a_art
 from seguimiento.infra.modelos import Usuario
@@ -81,7 +86,15 @@ def _parada(r: RutaDelDia, p: ParadaDelDia) -> dict[str, Any]:
         "aviso_pendiente": _aviso_pendiente(r, p),
         "franja": calcular_franja(p.hora).texto,
         "reprogramado": p.reprogramado,
+        "tipo": insignia_tipo(p.tipo_cliente),
+        "tipo_texto": texto_tipo(p.tipo_cliente),
+        "grupo": grupo_tablero(p.tipo_cliente),
     }
+
+
+def _sin_clasificar(r: RutaDelDia) -> int:
+    """Paradas sin tipo de la ruta. Las quitadas ya no se avisan: no cuentan."""
+    return sin_clasificar(p.tipo_cliente for p in r.paradas if p.estado is not EstadoParada.QUITADA)
 
 
 def _link(creado: datetime | None, se_puede: bool) -> dict[str, Any]:
@@ -110,6 +123,7 @@ def _ruta(r: RutaDelDia, link: dict[str, Any]) -> dict[str, Any]:
         "resumen": resumen_estados(conteo),
         "ordenes_faltantes": faltantes,
         "aviso_ordenes": texto_ordenes_faltantes(faltantes),
+        "sin_clasificar": _sin_clasificar(r),
         "avisos_pendientes": sum(1 for p in r.paradas if _aviso_pendiente(r, p)),
         "paradas": [_parada(r, p) for p in r.paradas],
         "link": link,
@@ -131,7 +145,10 @@ def get_tablero(
     creados = links_vigentes_por_ruta(sesion, [r.id for r in rutas], ahora)
     # El link vence a las 23:59 del día de la ruta: después ya no tiene sentido crearlo (RN-15).
     se_puede = ahora <= vencimiento_repartidor(elegida)
+    sin_tipo = sum(_sin_clasificar(r) for r in rutas)
     return {
+        "sin_clasificar": sin_tipo,
+        "aviso_sin_clasificar": texto_sin_clasificar(sin_tipo),
         "fecha": elegida.isoformat(),
         "fecha_texto": f"{elegida:%d/%m/%Y}",
         "es_hoy": elegida == hoy,
@@ -185,7 +202,20 @@ _PAGINA = """<h1>Tablero del día</h1>
 <button id="actualizar" type="button">Actualizar ahora</button>
 <span id="estado" role="status" aria-live="polite"></span>
 </div>
+<div class="barra">
+<label for="grupo">Mostrar</label>
+<select id="grupo">
+<option value="TODOS">Todas las paradas</option>
+<option value="AUTOMATICO">Aviso automático (P y C)</option>
+<option value="MANUAL">Aviso a mano (M y R)</option>
+<option value="SIN_CLASIFICAR">Sin clasificar</option>
+</select>
+</div>
 <div class="fijo">
+<div id="aviso-tipo" class="caja info" hidden>
+<span id="aviso-tipo-texto"></span>
+<button id="ver-sin-clasificar" type="button">Ver cuáles</button>
+</div>
 <div id="aviso-error" class="caja error" role="alert" hidden>
 <span id="aviso-error-texto"></span>
 <button id="reintentar" type="button">Reintentar</button>
@@ -240,6 +270,11 @@ th{background:#fafafa}
   .tabla td::before{content:attr(data-label);flex:0 0 6.5rem;color:#555}
 }
 .a-SIN_TELEFONO{color:#8a5a00}.a-DESACTIVADO{color:#595959}.a-ENVIADO{color:#1b6e2f}
+.barra select{width:auto;padding:.3rem;margin:0}
+.tipo{display:inline-block;min-width:1.6rem;text-align:center;padding:0 .35rem;
+  border:1px solid currentColor;border-radius:.3rem;font-weight:700;font-size:.82rem}
+.t-P,.t-C{color:#1b6e2f}.t-M,.t-R{color:#3b3b8f}
+.t-\\?{color:#8a5a00;border-style:dashed}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
 .avisos{margin:.3rem .6rem .6rem;padding:.4rem .6rem;border:1px solid #b7d7c0;border-radius:4px;
   background:#f3faf5}
@@ -278,6 +313,8 @@ let ultimosDatos = null;
 let ultimaFirma = '';
 let ultimaBuena = null;
 let ultimaCarga = 0;
+// Filtro por grupo de aviso (TODOS, AUTOMATICO, MANUAL o SIN_CLASIFICAR): solo cambia lo que se ve.
+let grupoElegido = 'TODOS';
 // Link del repartidor. El tablero solo dice si hay link activo; el link (con su token) se pide
 // aparte y queda en memoria de esta pestaña mientras se lo copia o se lo manda.
 const linksVisibles = new Map();
@@ -589,11 +626,21 @@ function celdaAviso(p) {
   if (botones.firstChild) td.appendChild(botones);
   return td;
 }
-const COLUMNAS = ['Orden', 'Hora', 'Cliente', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso'];
+const COLUMNAS = [
+  'Orden', 'Hora', 'Cliente', 'Tipo', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso',
+];
 const SIMBOLO = {
   PROGRAMADA: '○', EN_CAMINO: '→', LLEGANDO: '●', ENTREGADA: '✓', NO_ENTREGADA: '✕',
   QUITADA: '⊘',
 };
+function celdaTipo(p) {
+  const td = el('td');
+  const marca = el('span', p.tipo, 'tipo t-' + p.tipo);
+  marca.title = p.tipo_texto;
+  marca.setAttribute('aria-label', `Tipo: ${p.tipo_texto}`);
+  td.appendChild(marca);
+  return td;
+}
 function celdaEstado(p) {
   const td = el('td');
   const etiqueta = el('span', null, 'etiqueta e-' + p.estado);
@@ -704,15 +751,19 @@ function dibujarRuta(r) {
   const encabezado = el('tr', null, 'cabecera');
   COLUMNAS.forEach((h) => encabezado.appendChild(el('th', h)));
   t.appendChild(encabezado);
-  r.paradas.forEach((p) => {
+  const visibles = r.paradas.filter((p) => grupoElegido === 'TODOS' || p.grupo === grupoElegido);
+  visibles.forEach((p) => {
     t.appendChild(fila([
-      [p.orden], [p.hora || '—'], [p.cliente || '—'], [p.localidad || '—'],
+      [p.orden], [p.hora || '—'], [p.cliente || '—'], celdaTipo(p), [p.localidad || '—'],
       celdaEstado(p), [p.pago], celdaAviso(p),
     ]));
   });
   const envoltura = el('div', null, 'tabla');
   envoltura.appendChild(t);
   s.appendChild(envoltura);
+  if (!visibles.length) {
+    s.appendChild(el('p', 'Ninguna parada de esta ruta está en el grupo elegido.', 'vacio'));
+  }
   return s;
 }
 function dibujar(d) {
@@ -725,6 +776,9 @@ function dibujar(d) {
     cartel.textContent = `Estás viendo el ${d.fecha_texto}, que no es hoy. Antes de marcar una ` +
       'salida o cerrar una ruta, revisá que sea el día correcto.';
   }
+  const tipo = $('aviso-tipo');
+  tipo.hidden = !d.sin_clasificar;
+  $('aviso-tipo-texto').textContent = d.aviso_sin_clasificar || '';
   d.rutas.forEach((r) => {
     // Si el link se anuló o se cambió desde otra pestaña, no se sigue mostrando el viejo.
     const visible = linksVisibles.get(r.id);
@@ -732,7 +786,7 @@ function dibujar(d) {
   });
   // Si nada cambió, no se redibuja: así la recarga automática no hace perder un clic ni el foco.
   const firma = JSON.stringify([
-    d.fecha, d.rutas, [...enCurso].sort(), [...linksEnCurso].sort(),
+    d.fecha, d.rutas, grupoElegido, [...enCurso].sort(), [...linksEnCurso].sort(),
     [...linksVisibles], [...mensajesLink],
   ]);
   if (firma === ultimaFirma) return;
@@ -781,6 +835,15 @@ $('fecha').addEventListener('change', () => { if ($('fecha').value) cargar(); })
 $('hoy').addEventListener('click', () => { $('fecha').value = hoy; cargar(); });
 $('actualizar').addEventListener('click', cargar);
 $('reintentar').addEventListener('click', cargar);
+$('grupo').addEventListener('change', () => {
+  grupoElegido = $('grupo').value;
+  dibujar(ultimosDatos);
+});
+$('ver-sin-clasificar').addEventListener('click', () => {
+  grupoElegido = 'SIN_CLASIFICAR';
+  $('grupo').value = grupoElegido;
+  dibujar(ultimosDatos);
+});
 $('mensaje-cerrar').addEventListener('click', limpiarMensaje);
 cargar();
 setInterval(cargar, 30000);

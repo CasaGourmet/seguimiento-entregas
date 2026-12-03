@@ -82,3 +82,37 @@ def test_texto_de_ordenes_faltantes() -> None:
     assert texto_ordenes_faltantes([1, 4, 6]) == (
         "Faltan los órdenes 1, 4 y 6 en la hoja: no son pedidos"
     )
+
+
+# --- Tipo de cliente en el tablero ---------------------------------------------------------
+
+
+def test_insignia_y_texto_de_cada_tipo() -> None:
+    from seguimiento.dominio.tablero import insignia_tipo, texto_tipo
+    from seguimiento.dominio.tipo_cliente import TipoCliente
+
+    assert [insignia_tipo(t) for t in TipoCliente] == ["P", "C", "M", "R"]
+    assert insignia_tipo(None) == "?"
+    assert texto_tipo(TipoCliente.MAYORISTA) == "Mayorista"
+    assert texto_tipo(None) == "Sin clasificar"
+
+
+def test_grupo_del_tablero_separa_las_sin_clasificar() -> None:
+    from seguimiento.dominio.tablero import grupo_tablero
+    from seguimiento.dominio.tipo_cliente import TipoCliente
+
+    assert grupo_tablero(TipoCliente.PARTICULAR) == "AUTOMATICO"
+    assert grupo_tablero(TipoCliente.CONSUMIDOR_FINAL) == "AUTOMATICO"
+    assert grupo_tablero(TipoCliente.MAYORISTA) == "MANUAL"
+    assert grupo_tablero(TipoCliente.REVENDEDOR) == "MANUAL"
+    assert grupo_tablero(None) == "SIN_CLASIFICAR"
+
+
+def test_texto_de_paradas_sin_clasificar() -> None:
+    from seguimiento.dominio.tablero import sin_clasificar, texto_sin_clasificar
+    from seguimiento.dominio.tipo_cliente import TipoCliente
+
+    assert sin_clasificar([TipoCliente.PARTICULAR, None, None]) == 2
+    assert texto_sin_clasificar(0) is None
+    assert texto_sin_clasificar(1).startswith("1 parada sin clasificar")  # type: ignore[union-attr]
+    assert texto_sin_clasificar(3).startswith("3 paradas sin clasificar")  # type: ignore[union-attr]

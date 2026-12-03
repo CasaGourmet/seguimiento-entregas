@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
 
 from seguimiento.dominio.entidades import Cobro, EstadoParada, FormaPago
+from seguimiento.dominio.tipo_cliente import TipoCliente, grupo_de
 
 
 class EstadoAviso(StrEnum):
@@ -98,3 +99,46 @@ def resumen_estados(conteo: Mapping[EstadoParada, int]) -> str:
         if (n := conteo.get(estado, 0)) > 0
     ]
     return ", ".join(partes) if partes else "Sin paradas"
+
+
+TEXTO_TIPO = {
+    TipoCliente.PARTICULAR: "Particular",
+    TipoCliente.CONSUMIDOR_FINAL: "Consumidor final",
+    TipoCliente.MAYORISTA: "Mayorista",
+    TipoCliente.REVENDEDOR: "Revendedor",
+}
+GRUPO_SIN_CLASIFICAR = "SIN_CLASIFICAR"
+
+
+def insignia_tipo(tipo: TipoCliente | None) -> str:
+    """La letra de la insignia del tablero: P, C, M, R o '?' si la parada no está clasificada."""
+    return tipo.value if tipo is not None else "?"
+
+
+def texto_tipo(tipo: TipoCliente | None) -> str:
+    """Nombre del tipo para lectores de pantalla y ayuda emergente."""
+    return TEXTO_TIPO[tipo] if tipo is not None else "Sin clasificar"
+
+
+def grupo_tablero(tipo: TipoCliente | None) -> str:
+    """Grupo del filtro: AUTOMATICO (P y C), MANUAL (M y R) o SIN_CLASIFICAR.
+
+    Una parada sin clasificar se avisa a mano igual que M y R (RN-21), pero acá se separa para
+    que se vea y se pueda corregir en la hoja. Nunca sale un aviso automático sin P o C clara.
+    """
+    if tipo is None:
+        return GRUPO_SIN_CLASIFICAR
+    return grupo_de(tipo).value
+
+
+def sin_clasificar(tipos: Iterable[TipoCliente | None]) -> int:
+    """Cuántas paradas no tienen tipo."""
+    return sum(1 for t in tipos if t is None)
+
+
+def texto_sin_clasificar(cantidad: int) -> str | None:
+    """'1 parada sin clasificar: se avisa a mano'; None si no hay ninguna."""
+    if cantidad <= 0:
+        return None
+    sujeto = "1 parada sin clasificar" if cantidad == 1 else f"{cantidad} paradas sin clasificar"
+    return f"{sujeto}: se avisan a mano. Poné la letra en la columna Tipo de la hoja y reimportala."

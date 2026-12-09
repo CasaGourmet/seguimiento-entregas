@@ -7,8 +7,9 @@ Un solo aviso por parada, con un solo link que se actualiza solo (RN-22):
 - Con la ruta en camino, a una parada que no recibió el de preparación, va el de "salió" de HU-13.
 
 Quien recibió el de preparación no recibe el de "salió": la página del link ya muestra "salió",
-"llegando" y "entregado". El sistema NO manda mensajes: arma el texto y el link https://wa.me/...,
-y una persona aprieta Enviar en el WhatsApp de Casa Gourmet (SRS §14.2). Funciones puras.
+"llegando" y "entregado". El sistema NO manda mensajes: arma el texto y el link de WhatsApp Web
+(https://web.whatsapp.com/send?...), y una persona aprieta Enviar en el WhatsApp de Casa Gourmet
+(SRS §14.2). Funciones puras.
 """
 
 from datetime import date, timedelta
@@ -83,11 +84,16 @@ def texto_aviso_preparacion(nombre: str | None, fecha_ruta: date, hoy: date, lin
 
 
 def url_whatsapp(telefono: str | None, texto: str) -> str | None:
-    """https://wa.me/549XXXXXXXXXX?text=... o None si el teléfono no es válido (RN-09)."""
+    """https://web.whatsapp.com/send?phone=549XXXXXXXXXX&text=... o None si el teléfono no es
+    válido (RN-09).
+
+    Va directo a WhatsApp Web y no a wa.me: wa.me abre la app de WhatsApp instalada en la PC
+    (WhatsApp Desktop), que no es el WhatsApp de Casa Gourmet (pedido de Toto, 09/12/2026).
+    """
     numero = telefono_whatsapp(telefono)
     if numero is None:
         return None
-    return f"https://wa.me/{numero}?text={quote(texto, safe='')}"
+    return f"https://web.whatsapp.com/send?phone={numero}&text={quote(texto, safe='')}"
 
 
 def motivo_no_avisable(

@@ -34,6 +34,7 @@
 | 0.11 | 03/12/2026 | HU-22, "Voy a esta": el repartidor puede elegir a mano cuál es la próxima parada (CU-14b, RN-12 bis). LLEGANDO sigue siendo automático; la elección vale hasta que se cierra otra parada. |
 | 0.12 | 09/12/2026 | Importador tolerante (hoja real del 09/12): "Hora" vale como "Hora aprox." (RN-03); la Fecha puede venir como dd/mm sin año, y el año se toma de las otras filas o, si ninguna lo trae, del día de la importación, con advertencia (RN-04); la localidad también se toma después de la última coma de la dirección cuando no hay " - " (RN-14). |
 | 0.13 | 09/12/2026 | Los avisos al cliente y el link del repartidor abren WhatsApp Web (https://web.whatsapp.com/send) en vez de wa.me, que abría WhatsApp Desktop, la app instalada en la PC, que no es el WhatsApp de Casa Gourmet (§14.2, CU-06, CU-07). Sigue siendo un solo mensaje por cliente (RN-22). El botón "Escribinos por WhatsApp" de la página del cliente sigue con wa.me. |
+| 0.14 | 09/12/2026 | Sonido de avisos en el tablero (RF-11 bis): con la pestaña abierta, aunque esté atrás o minimizada, suena cuando cambia una parada o una ruta; varios cambios juntos dan un solo sonido. El título de la pestaña cuenta los cambios sin ver. Opcional: cartel del navegador con el detalle. |
 
 ## 1. Introducción
 
@@ -584,6 +585,10 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
+  - **RF-11 bis — S — Sonido de avisos en el tablero.** Un botón "Activar sonido de avisos" (lo recuerda el navegador) hace que, en cada actualización, si cambió el estado de una parada o de una ruta, apareció una parada nueva o una ruta nueva, suene un aviso corto tipo WhatsApp Web. Los cambios de una misma actualización dan un solo sonido. Solo avisa si no se está mirando el tablero (otra pestaña, otra ventana o minimizado), para no avisar lo que uno mismo acaba de marcar. El título de la pestaña muestra "(N)" con los cambios sin ver hasta volver al tablero. Si el navegador lo permite, además muestra un cartel con hasta 4 cambios ("y N más") que reemplaza al anterior. Límites: necesita la pestaña abierta; el navegador puede demorar hasta ~1 minuto la actualización de una pestaña de fondo; al recargar la página, el sonido vuelve a habilitarse con el primer toque. Avisos con la pestaña cerrada o en el celular quedan fuera de este requisito (ver §18).
+
+<!-- end list -->
+
   - CA: una entrega registrada por el repartidor aparece en el panel en 30 segundos o menos desde que llega al servidor.
 
 <!-- end list -->
@@ -1024,6 +1029,7 @@ Todos los requisitos **M** de las secciones 12 y 13. Quedan afuera los **W** (se
 | Roles y permisos distintos | Todos los usuarios iguales en el MVP. |
 | Armado u optimización del recorrido | Lo hace Alejo en el Excel. |
 | Marcar entregados en Bondarea | Sigue siendo manual en Bondarea. |
+| Avisos del tablero con la pestaña cerrada o en el celular | Se resuelve con el sonido en la pestaña abierta (RF-11 bis). Si hiciera falta: mensaje agrupado del servidor a la app gratuita ntfy, sin nombres de clientes (opción más simple); Web Push exige instalar la web en iPhone y más mantenimiento. |
 
 ## 19. Supuestos, restricciones y dependencias
 

@@ -24,7 +24,12 @@ from seguimiento.api.acceso import (
     _sesion_de,
     exigir_sesion_api,
 )
-from seguimiento.dominio.aviso import ESTADOS_AVISABLES, TipoAviso, tipo_de_aviso
+from seguimiento.dominio.aviso import (
+    ESTADOS_AVISABLES,
+    TipoAviso,
+    tipo_de_aviso,
+    tipo_de_mensaje,
+)
 from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
 from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.links import vencimiento_repartidor
@@ -93,6 +98,10 @@ def _parada(r: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> dict[str,
         "aviso_texto": TEXTO_AVISO[p.aviso] + (f" {enviado}" if enviado else ""),
         "aviso_enviado": enviado,
         "aviso_pendiente": _aviso_pendiente(r, p, fecha, hoy),
+        # Para los botones "Copiar link" y "Copiar mensaje": solo banderas, el link (con su
+        # token) se pide aparte, al apretar el botón.
+        "link_disponible": p.estado is not EstadoParada.QUITADA,
+        "mensaje_disponible": tipo_de_mensaje(r.estado, p.estado, fecha, hoy) is not None,
         "franja": calcular_franja(p.hora).texto,
         "reprogramado": p.reprogramado,
         "tipo": insignia_tipo(p.tipo_cliente),
@@ -627,6 +636,67 @@ function dibujarAvisos(r) {
   caja.appendChild(lista);
   return caja;
 }
+async function copiarDeParada(p, que) {
+  // Pide el link de seguimiento de la parada (lo crea si no tenía) y copia solo el link o el
+  // texto completo del aviso. No marca el aviso como enviado. El link no se guarda en la
+  // pantalla: se muestra en el cartel y queda en el portapapeles.
+  const clave = `copiar-${p.id}`;
+  const cliente = p.cliente || 'esta parada';
+  enCurso.add(clave);
+  limpiarMensaje();
+  dibujar(ultimosDatos);
+  try {
+    const r = await fetch(`/api/panel/avisos/paradas/${p.id}/mensaje`, {
+      method: 'POST', headers: { 'X-CSRF-Token': csrf }, cache: 'no-store',
+    });
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (!r.ok) {
+      mostrarMensaje('error', r.status === 409
+        ? await detalle(r, 'Esta parada ya no tiene link.')
+        : `No se pudo traer el link de ${cliente}. Probá de nuevo.`);
+      return;
+    }
+    const d = await r.json();
+    const queCopiar = que === 'mensaje' && d.texto ? d.texto : d.url_seguimiento;
+    const etiqueta = que === 'mensaje' && d.texto ? 'Mensaje' : 'Link';
+    const campo = el('input');
+    campo.type = 'text'; campo.readOnly = true; campo.value = queCopiar;
+    campo.setAttribute('aria-label', `${etiqueta} para ${cliente}`);
+    campo.style.cssText = 'width:100%;max-width:42rem;font-family:monospace;font-size:.85rem';
+    let copiado = false;
+    try { await navigator.clipboard.writeText(queCopiar); copiado = true; }
+    catch (e) { copiado = false; }
+    if (copiado) {
+      const aviso = que === 'mensaje' && !d.texto
+        ? ' (este pedido ya no tiene un aviso para mandar: se copió solo el link)' : '';
+      mostrarMensaje('ok', `${etiqueta} de ${cliente} copiado${aviso}. Pegalo en el chat.`, campo);
+    } else {
+      mostrarMensaje('info', 'No se pudo copiar solo: seleccioná y copiá lo de abajo ' +
+        `(${etiqueta.toLowerCase()} de ${cliente}).`, campo);
+      campo.focus(); campo.select();
+    }
+  } catch (e) {
+    mostrarMensaje('error', `No se pudo traer el link de ${cliente}. Revisá la conexión.`);
+  } finally {
+    enCurso.delete(clave);
+    dibujar(ultimosDatos);
+  }
+}
+function celdaLink(p) {
+  const td = el('td');
+  if (!p.link_disponible) { td.appendChild(document.createTextNode('—')); return td; }
+  const ocupado = enCurso.has(`copiar-${p.id}`);
+  const quien = p.cliente || 'esta parada';
+  const botones = el('span', null, 'a-botones');
+  botones.appendChild(boton('Copiar link', '', () => copiarDeParada(p, 'link'), ocupado,
+    `link-${p.id}`, `Copiar el link de ${quien}`));
+  if (p.mensaje_disponible) {
+    botones.appendChild(boton('Copiar mensaje', '', () => copiarDeParada(p, 'mensaje'), ocupado,
+      `mensaje-${p.id}`, `Copiar el mensaje de aviso para ${quien}`));
+  }
+  td.appendChild(botones);
+  return td;
+}
 function celdaAviso(p) {
   const td = el('td', null, 'a-' + p.aviso);
   td.appendChild(el('span', p.aviso_texto, 'a-txt'));
@@ -646,7 +716,7 @@ function celdaAviso(p) {
   return td;
 }
 const COLUMNAS = [
-  'Orden', 'Hora', 'Cliente', 'Tipo', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso',
+  'Orden', 'Hora', 'Cliente', 'Tipo', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso', 'Link',
 ];
 const SIMBOLO = {
   PROGRAMADA: '○', EN_CAMINO: '→', LLEGANDO: '●', ENTREGADA: '✓', NO_ENTREGADA: '✕',
@@ -775,7 +845,7 @@ function dibujarRuta(r) {
   visibles.forEach((p) => {
     t.appendChild(fila([
       [p.orden], [p.hora || '—'], [p.cliente || '—'], celdaTipo(p), [p.localidad || '—'],
-      celdaEstado(p), [p.pago], celdaAviso(p),
+      celdaEstado(p), [p.pago], celdaAviso(p), celdaLink(p),
     ]));
   });
   const envoltura = el('div', null, 'tabla');

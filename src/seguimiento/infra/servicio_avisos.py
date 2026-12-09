@@ -21,6 +21,7 @@ from seguimiento.dominio.aviso import (
     texto_aviso,
     texto_aviso_preparacion,
     tipo_de_aviso,
+    tipo_de_mensaje,
     url_whatsapp,
 )
 from seguimiento.dominio.entidades import EstadoParada
@@ -55,6 +56,14 @@ class AvisoEnviado:
     texto: str
     enviado_en: datetime
     tipo: TipoAviso
+
+
+@dataclass(frozen=True)
+class MensajeDeParada:
+    url_seguimiento: str
+    texto: str | None  # None si la parada ya no tiene un aviso que mandar (solo sirve el link)
+    tipo: TipoAviso | None
+    tiene_telefono: bool
 
 
 def _cargar(sesion: Session, parada_id: int) -> tuple[Parada, Ruta, Pedido]:
@@ -146,6 +155,35 @@ def enviar_aviso(
     sesion.flush()
     return AvisoEnviado(
         url_whatsapp=wa, url_seguimiento=link, texto=texto, enviado_en=ahora, tipo=tipo
+    )
+
+
+def mensaje_de_parada(
+    sesion: Session, parada_id: int, ahora: datetime, base_publica: str
+) -> MensajeDeParada:
+    """Link de seguimiento y texto del aviso de una parada, para copiarlos y mandarlos a mano.
+
+    Sirve cuando el teléfono falta o está mal cargado y el aviso no se puede abrir en WhatsApp.
+    NO marca el aviso como enviado: lo que se haga con el texto es cosa de quien lo copia. Usa el
+    mismo link vigente de la parada (RN-22): si no había, lo crea; nunca hace uno distinto.
+    """
+    parada, ruta, pedido = _cargar(sesion, parada_id)
+    if parada.estado is EstadoParada.QUITADA:
+        raise AvisoNoDisponible("La parada se quitó de la ruta: ya no tiene link")
+    hoy = a_art(ahora).date()
+    link = url_seguimiento(base_publica, link_de_seguimiento(sesion, parada.id, ahora).link.token)
+    tipo = tipo_de_mensaje(ruta.estado, parada.estado, ruta.fecha, hoy)
+    nombre = nombre_para_aviso(pedido.nombre)
+    texto: str | None = None
+    if tipo is TipoAviso.PREPARACION:
+        texto = texto_aviso_preparacion(nombre, ruta.fecha, hoy, link)
+    elif tipo is TipoAviso.SALIO:
+        texto = texto_aviso(nombre, calcular_franja(parada.hora_aprox), link)
+    return MensajeDeParada(
+        url_seguimiento=link,
+        texto=texto,
+        tipo=tipo,
+        tiene_telefono=telefono_whatsapp(pedido.telefono) is not None,
     )
 
 

@@ -8,6 +8,8 @@ Todo vive detrás de la sesión del panel (RF-01) y los cambios exigen CSRF:
 - `POST /api/panel/avisos/paradas/{id}/enviar`: registra el envío y devuelve el link de
   WhatsApp Web (web.whatsapp.com) con el texto de RN-16 y el link de seguimiento del cliente.
   El mensaje lo manda una persona.
+- `POST /api/panel/avisos/paradas/{id}/mensaje`: devuelve el link de seguimiento y el texto del
+  aviso para copiarlos a mano (teléfono faltante o mal cargado). No marca nada como enviado.
 - `POST /api/panel/avisos/paradas/{id}/desmarcar`: vuelve la parada a pendiente (CU-07 FA-1).
 - `PUT  /api/panel/avisos/paradas/{id}/activo`: activa o desactiva el aviso (RF-24).
 """
@@ -27,6 +29,7 @@ from seguimiento.infra.servicio_avisos import (
     cambiar_aviso_activo,
     desmarcar_enviado,
     enviar_aviso,
+    mensaje_de_parada,
 )
 
 router = APIRouter(prefix="/api/panel/avisos", tags=["avisos"])
@@ -86,6 +89,33 @@ def post_enviar(
         "texto": aviso.texto,
         "enviado": f"{a_art(aviso.enviado_en):%H:%M}",
         "tipo": aviso.tipo.value,
+    }
+
+
+@router.post("/paradas/{parada_id}/mensaje")
+def post_mensaje(
+    parada_id: int, sesion: SesionDep, ahora: RelojDep, _usuario: UsuarioDep, response: Response
+) -> dict[str, Any]:
+    """Link de seguimiento y texto del aviso, para copiarlos (no marca el aviso como enviado).
+
+    Es POST y pide CSRF porque, si la parada todavía no tenía link, lo crea. El link viaja solo
+    en esta respuesta (nunca en el tablero ni en la ruta de la URL, así no queda en los logs).
+    """
+    try:
+        m = mensaje_de_parada(sesion, parada_id, ahora, get_settings().base_publica)
+        sesion.commit()
+    except LookupError as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except AvisoNoDisponible as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "url_seguimiento": m.url_seguimiento,
+        "texto": m.texto,
+        "tipo": None if m.tipo is None else m.tipo.value,
+        "tiene_telefono": m.tiene_telefono,
     }
 
 

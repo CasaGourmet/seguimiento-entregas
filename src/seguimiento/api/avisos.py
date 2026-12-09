@@ -5,8 +5,9 @@ Ruta sin salir: aviso de "en preparación". Ruta en camino: aviso de "salió". U
 Todo vive detrás de la sesión del panel (RF-01) y los cambios exigen CSRF:
 
 - `GET  /api/panel/avisos/rutas/{id}`: avisos pendientes de la ruta, en orden de parada.
-- `POST /api/panel/avisos/paradas/{id}/enviar`: registra el envío y devuelve el link wa.me con
-  el texto de RN-16 y el link de seguimiento del cliente. El mensaje lo manda una persona.
+- `POST /api/panel/avisos/paradas/{id}/enviar`: registra el envío y devuelve el link de
+  WhatsApp Web (web.whatsapp.com) con el texto de RN-16 y el link de seguimiento del cliente.
+  El mensaje lo manda una persona.
 - `POST /api/panel/avisos/paradas/{id}/desmarcar`: vuelve la parada a pendiente (CU-07 FA-1).
 - `PUT  /api/panel/avisos/paradas/{id}/activo`: activa o desactiva el aviso (RF-24).
 """

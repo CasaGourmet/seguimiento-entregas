@@ -31,7 +31,7 @@ mdurl==0.1.2              # via markdown-it-py
 msgpack==1.2.4            # via cachecontrol
 opentelemetry-api==1.45.2  # via fastapi
 packageurl-python==0.17.6  # via cyclonedx-python-lib
-packaging==26.3           # via pip-audit, pip-requirements-parser, pytest
+packaging==26.4           # via pip-audit, pip-requirements-parser, pytest
 pip-api==0.0.35           # via pip-audit
 pip-audit==2.10.1         # via seguimiento-entregas (pyproject.toml)
 pip-requirements-parser==32.0.1  # via pip-audit

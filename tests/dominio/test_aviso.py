@@ -67,7 +67,8 @@ def test_url_whatsapp_del_criterio_de_aceptacion() -> None:
     url = url_whatsapp("1100000000", texto)
     assert url is not None
     partes = urlsplit(url)
-    assert (partes.scheme, partes.netloc, partes.path) == ("https", "wa.me", "/5491100000000")
+    assert (partes.scheme, partes.netloc, partes.path) == ("https", "web.whatsapp.com", "/send")
+    assert parse_qs(partes.query)["phone"] == ["5491100000000"]
     assert parse_qs(partes.query)["text"] == [texto]
     assert " " not in url
 
@@ -75,7 +76,7 @@ def test_url_whatsapp_del_criterio_de_aceptacion() -> None:
 @pytest.mark.parametrize("crudo", ["+54 9 11 0000-0201", "011 15 0000-0202", "1100000000"])
 def test_url_whatsapp_normaliza_el_telefono(crudo: str) -> None:
     url = url_whatsapp(crudo, "hola")
-    assert url is not None and url.startswith("https://wa.me/54911")
+    assert url is not None and url.startswith("https://web.whatsapp.com/send?phone=54911")
 
 
 @pytest.mark.parametrize("crudo", [None, "", "11 5555", "1234"])
@@ -85,7 +86,15 @@ def test_url_whatsapp_sin_telefono_valido(crudo: str | None) -> None:
 
 def test_el_texto_con_signos_se_codifica_entero() -> None:
     url = url_whatsapp("1100000000", "a&b=c #d ¿e?")
-    assert url == "https://wa.me/5491100000000?text=a%26b%3Dc%20%23d%20%C2%BFe%3F"
+    assert url == (
+        "https://web.whatsapp.com/send?phone=5491100000000&text=a%26b%3Dc%20%23d%20%C2%BFe%3F"
+    )
+
+
+def test_el_aviso_no_pasa_por_wa_me_para_no_abrir_whatsapp_desktop() -> None:
+    """wa.me abre la app de la PC (WhatsApp Desktop), que no es el WhatsApp de la empresa."""
+    url = url_whatsapp("1100000000", "hola")
+    assert url is not None and "wa.me" not in url
 
 
 HOY = date(2026, 12, 3)  # jueves

@@ -148,7 +148,8 @@ def test_enviar_arma_el_link_de_whatsapp_y_lo_registra(cliente: TestClient, engi
     assert r.status_code == 200, r.text
     datos = r.json()
     partes = urlsplit(datos["url_whatsapp"])
-    assert (partes.netloc, partes.path) == ("wa.me", "/5491100000000")
+    assert (partes.netloc, partes.path) == ("web.whatsapp.com", "/send")
+    assert parse_qs(partes.query)["phone"] == ["5491100000000"]
     texto = parse_qs(partes.query)["text"][0]
     assert texto == datos["texto"]
     assert texto.startswith("¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió")

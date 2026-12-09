@@ -32,6 +32,7 @@
 | 0.9 | 03/12/2026 | Tipo de cliente: la hoja de ruta trae una columna opcional "Tipo" (P, C, M, R) que separa los avisos automáticos (P, C) de los manuales (M, R, sin clasificar) (RN-21). |
 | 0.10 | 03/12/2026 | HU-13c, link desde el día anterior: con la ruta todavía sin salir se puede mandar el aviso de "en preparación" con el link de seguimiento; es el único mensaje y el mismo link pasa solo a "salió", "llegando" y "entregado" (RN-22). PROGRAMADA se ve como "Tu pedido está en preparación", sin franja. Un link de parada abierta vence 3 días después del día de la ruta (RN-15). Si el pedido se quita o no se entrega y vuelve a salir otro día, conserva su link. |
 | 0.11 | 03/12/2026 | HU-22, "Voy a esta": el repartidor puede elegir a mano cuál es la próxima parada (CU-14b, RN-12 bis). LLEGANDO sigue siendo automático; la elección vale hasta que se cierra otra parada. |
+| 0.13 | 09/12/2026 | Los avisos al cliente y el link del repartidor abren WhatsApp Web (https://web.whatsapp.com/send) en vez de wa.me, que abría WhatsApp Desktop, la app instalada en la PC, que no es el WhatsApp de Casa Gourmet (§14.2, CU-06, CU-07). Sigue siendo un solo mensaje por cliente (RN-22). El botón "Escribinos por WhatsApp" de la página del cliente sigue con wa.me. |
 
 ## 1. Introducción
 
@@ -328,7 +329,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-06 Generar link del repartidor
 
-  - **FP:** el usuario toca "Link del repartidor" en una ruta. El sistema crea un token (RN-15), muestra la URL, un botón "Copiar" y un botón "Enviar por WhatsApp" que abre wa.me sin número y con el texto de RN-17 cargado.
+  - **FP:** el usuario toca "Link del repartidor" en una ruta. El sistema crea un token (RN-15), muestra la URL, un botón "Copiar" y un botón "Enviar por WhatsApp" que abre WhatsApp Web sin número (https://web.whatsapp.com/send?text=…, §14.2) y con el texto de RN-17 cargado.
   - **FA-1 (regenerar):** si ya existía un link, el sistema pregunta si quiere reemplazarlo. El link anterior se revoca al instante.
 
 #### CU-07 Enviar aviso al cliente
@@ -340,7 +341,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 1.  El panel muestra la lista "Avisos de preparación" (ruta sin salir) o "Avisos pendientes" (ruta en camino), en orden de parada.
 2.  El usuario toca "Enviar" en una parada.
-3.  El sistema crea (o reutiliza) el link de seguimiento de esa parada y abre en una pestaña nueva https://wa.me/\<teléfono\>?text=\<mensaje RN-22 o RN-16\>.
+3.  El sistema crea (o reutiliza) el link de seguimiento de esa parada y abre en una pestaña nueva https://web.whatsapp.com/send?phone=\<teléfono\>\&text=\<mensaje RN-22 o RN-16\> (§14.2).
 4.  El sistema registra la fecha y hora del aviso y la parada sale de la lista de pendientes.
 
 <!-- end list -->
@@ -489,8 +490,8 @@ Cada cambio de estado genera un **Evento** inmutable (§16). El estado de una pa
 | **RN-18** | **Purga.** A los 60 días de la fecha de la ruta se borran la dirección, el comentario y la nota de no entrega de la parada. Si el pedido no tiene paradas más nuevas, también se borran su nombre y teléfono. Se conservan comprobante, localidad, fechas, horas, estados, eventos (sin datos personales), forma de pago y cobro. **Borde:** una ruta de hace 60 días se conserva; desde los 61 se purga (igual que la búsqueda de "últimos 60 días"). El día se cuenta en hora de Argentina. El nombre y teléfono del pedido se borran cuando su parada más nueva también cumplió 61 días (un pedido sin paradas, por su fecha de alta). El nombre del repartidor no es dato del cliente y se conserva. Lo borrado sigue cifrado en los backups hasta 7 días más. |
 | **RN-19** | **Hora oficial.** Todas las fechas y horas se guardan en UTC y se muestran en ART, en formato 24 h y dd/mm/aaaa. |
 | **RN-20** | **Hora de un evento del repartidor.** Se usa la hora del celular (ocurrido_en) si cae entre las 00:00 ART del día de la ruta y la hora de recepción en el servidor; si no, se usa la hora de recepción. Las dos se guardan. |
-| **RN-21** | **Tipo de cliente y grupo de aviso.** La hoja de ruta puede traer la columna **Tipo** (se busca por el encabezado "Tipo"; si no hay, la columna B con el encabezado vacío) con una letra: **P** particular, **C** consumidor final, **M** mayorista, **R** revendedor (mayúscula o minúscula, o la palabra completa). Si la columna está vacía, se acepta una marca explícita en el comentario (`[M]`, `(M)` o `Tipo: M`); una letra suelta en el comentario no cuenta. Si la columna y el comentario no coinciden, o la letra no se entiende, la parada queda **sin clasificar**. **Grupo de aviso:** P y C son *automático*; M, R y sin clasificar son *manual* (aviso por wa.me, RN-16). Nunca sale un aviso automático sin una P o una C clara. Falta de tipo es una advertencia de la vista previa, no un error: no impide importar. El tipo se guarda en la parada, se corrige al reimportar y se muestra solo en el panel: ni la página del cliente ni la pantalla del repartidor lo muestran. |
-| **RN-22** | **Un solo aviso y un solo link por cliente** (HU-13c). Cuando la hoja se carga con la ruta todavía sin salir (en general, el día anterior), el aviso de la parada es el de **"en preparación"**: ¡Hola {nombre}! Tu pedido de Casa Gourmet está en preparación y lo entregamos {cuándo}. Acá vas a ver cuándo sale y cuándo llega: {link}. {cuándo} = "hoy", "mañana, {día} dd/mm" o "el {día} dd/mm"; sin franja, porque el horario de la hoja todavía puede cambiar. Es el único mensaje: cuando la ruta sale, la parada que ya lo recibió **no** vuelve a "Avisos pendientes" y no recibe el aviso de "salió"; el mismo link muestra "salió" con la franja, "llegando" y "entregado". El aviso de "salió" (RN-16) queda para las paradas que no recibieron el de preparación. No se manda el de preparación a una ruta de un día que ya pasó. Grupo de aviso según RN-21: el envío automático de P y C queda para HU-13b; mientras tanto, todos van por wa.me. |
+| **RN-21** | **Tipo de cliente y grupo de aviso.** La hoja de ruta puede traer la columna **Tipo** (se busca por el encabezado "Tipo"; si no hay, la columna B con el encabezado vacío) con una letra: **P** particular, **C** consumidor final, **M** mayorista, **R** revendedor (mayúscula o minúscula, o la palabra completa). Si la columna está vacía, se acepta una marca explícita en el comentario (`[M]`, `(M)` o `Tipo: M`); una letra suelta en el comentario no cuenta. Si la columna y el comentario no coinciden, o la letra no se entiende, la parada queda **sin clasificar**. **Grupo de aviso:** P y C son *automático*; M, R y sin clasificar son *manual* (aviso por WhatsApp Web, RN-16, §14.2). Nunca sale un aviso automático sin una P o una C clara. Falta de tipo es una advertencia de la vista previa, no un error: no impide importar. El tipo se guarda en la parada, se corrige al reimportar y se muestra solo en el panel: ni la página del cliente ni la pantalla del repartidor lo muestran. |
+| **RN-22** | **Un solo aviso y un solo link por cliente** (HU-13c). Cuando la hoja se carga con la ruta todavía sin salir (en general, el día anterior), el aviso de la parada es el de **"en preparación"**: ¡Hola {nombre}! Tu pedido de Casa Gourmet está en preparación y lo entregamos {cuándo}. Acá vas a ver cuándo sale y cuándo llega: {link}. {cuándo} = "hoy", "mañana, {día} dd/mm" o "el {día} dd/mm"; sin franja, porque el horario de la hoja todavía puede cambiar. Es el único mensaje: cuando la ruta sale, la parada que ya lo recibió **no** vuelve a "Avisos pendientes" y no recibe el aviso de "salió"; el mismo link muestra "salió" con la franja, "llegando" y "entregado". El aviso de "salió" (RN-16) queda para las paradas que no recibieron el de preparación. No se manda el de preparación a una ruta de un día que ya pasó. Grupo de aviso según RN-21: el envío automático de P y C queda para HU-13b; mientras tanto, todos van por WhatsApp Web (§14.2). |
 
 ## 12. Requisitos funcionales
 
@@ -674,7 +675,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 ### 12.5 Avisos y seguimiento del cliente
 
-  - **RF-23 — M — Lista de avisos pendientes por ruta** y envío con un clic mediante wa.me (CU-07, RN-08, RN-16).
+  - **RF-23 — M — Lista de avisos pendientes por ruta** y envío con un clic mediante WhatsApp Web (§14.2) (CU-07, RN-08, RN-16).
 
 <!-- end list -->
 
@@ -912,7 +913,10 @@ Las reglas de lectura son RN-01 a RN-06. Desde la v0.4 se aceptan también las v
 
 ### 14.2 WhatsApp (salida)
 
-  - **Formato:** https://wa.me/549XXXXXXXXXX?text=\<mensaje codificado como URL\>. Se abre en una pestaña nueva y el envío lo hace una persona con el WhatsApp de Casa Gourmet.
+  - **Formato:** https://web.whatsapp.com/send?phone=549XXXXXXXXXX\&text=\<mensaje codificado como URL\> (sin `phone` para el link del repartidor, CU-06). Se abre en una pestaña nueva y el envío lo hace una persona con el WhatsApp de Casa Gourmet.
+  - **Por qué WhatsApp Web y no wa.me (v0.13):** wa.me abre la app de WhatsApp instalada en la PC (WhatsApp Desktop), que en la PC del panel no es el WhatsApp de Casa Gourmet. El WhatsApp de la empresa se usa en WhatsApp Web. Si WhatsApp Web no tiene sesión iniciada, muestra el código QR y, después de vincular, abre el chat.
+  - **Pestaña:** cada envío abre una pestaña nueva. No se puede reutilizar la pestaña de WhatsApp Web que ya está abierta: WhatsApp Web manda `Cross-Origin-Opener-Policy: same-origin-allow-popups` (verificado el 09/12/2026), así que el navegador corta el vínculo con el panel y borra el nombre de la pestaña. WhatsApp Web deja una sola pestaña activa: la anterior muestra "Usar aquí" y se puede cerrar.
+  - **Sin cambios para el cliente:** el botón "Escribinos por WhatsApp" de la página del cliente (/s/) sigue con wa.me, porque el cliente la abre en el celular y ahí wa.me abre su app.
   - **No** se usa la API de WhatsApp Business en el MVP.
 
 ### 14.3 Google Maps (salida)
@@ -943,7 +947,7 @@ Las reglas de lectura son RN-01 a RN-06. Desde la v0.4 se aceptan también las v
 | Intérprete de Comentario | Comprobante, forma de pago, reprogramado | RN-05 |
 | Gestor de rutas y paradas | Rutas, paradas, salida, cierre en tanda | RF-10–RF-14 |
 | Motor de estados | Transiciones válidas, eventos, RN-12 | §10, RF-28, RF-31 |
-| Generador de avisos | Texto del aviso y link wa.me | RF-23, RF-24, RN-16 |
+| Generador de avisos | Texto del aviso y link de WhatsApp Web | RF-23, RF-24, RN-16 |
 | Cálculo de franja | RN-10 | RF-26 |
 | Cobranzas | Cobro por parada y resumen | RF-32, RF-33 |
 | Accesos por token | Creación, validación, vencimiento de links | RF-15, RF-35, RN-15 |

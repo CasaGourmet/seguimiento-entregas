@@ -83,7 +83,7 @@ def test_genera_el_link_con_url_texto_y_whatsapp(cliente: TestClient, ruta_id: i
     assert datos["texto"].startswith("Hola Repartidor Uno, esta es tu ruta de hoy (2 entregas): ")
     assert datos["url"] in datos["texto"]
     wa = urlsplit(datos["whatsapp_url"])
-    assert (wa.netloc, wa.path) == ("wa.me", "/")
+    assert (wa.netloc, wa.path) == ("web.whatsapp.com", "/send")
     assert parse_qs(wa.query)["text"] == [datos["texto"]]
 
 

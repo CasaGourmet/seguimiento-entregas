@@ -33,6 +33,9 @@ def normalizar_telefono(crudo: str | None) -> str | None:
 
 
 def telefono_whatsapp(crudo: str | None) -> str | None:
-    """Número para https://wa.me/<número>: 549 + 10 dígitos, o None si es inválido."""
+    """Número para WhatsApp (phone= de WhatsApp Web o wa.me/<número>): 549 + 10 dígitos.
+
+    None si es inválido.
+    """
     diez = normalizar_telefono(crudo)
     return None if diez is None else "549" + diez

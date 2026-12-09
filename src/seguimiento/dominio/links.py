@@ -41,5 +41,9 @@ def texto_repartidor(repartidor: str, entregas: int, url: str) -> str:
 
 
 def url_whatsapp(texto: str) -> str:
-    """wa.me sin número: el usuario elige el contacto en WhatsApp (CU-06)."""
-    return f"https://wa.me/?text={quote(texto, safe='')}"
+    """WhatsApp Web sin número: el usuario elige el contacto (CU-06).
+
+    Va directo a web.whatsapp.com y no a wa.me: wa.me abre la app de WhatsApp instalada en la PC
+    (WhatsApp Desktop), que no es el WhatsApp de Casa Gourmet (pedido de Toto, 09/12/2026).
+    """
+    return f"https://web.whatsapp.com/send?text={quote(texto, safe='')}"

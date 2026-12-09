@@ -53,7 +53,7 @@ class PedidoDeLink(BaseModel):
 class LinkGenerado(BaseModel):
     url: str
     texto: str  # el mensaje de RN-17, para mostrarlo
-    whatsapp_url: str  # wa.me sin número y con el texto cargado
+    whatsapp_url: str  # WhatsApp Web sin número y con el texto cargado
     vence_en: datetime
     reemplazo: bool  # True si revocó un link anterior
     repartidor: str

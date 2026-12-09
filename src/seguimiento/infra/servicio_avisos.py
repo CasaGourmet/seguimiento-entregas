@@ -113,8 +113,9 @@ def enviar_aviso(
 ) -> AvisoEnviado:
     """Arma el aviso (con el link de seguimiento de HU-14) y lo deja registrado como enviado.
 
-    El mensaje lo manda una persona desde WhatsApp: acá solo se devuelve el link wa.me. Si la
-    parada ya tenía link vigente se reutiliza, así el cliente no recibe dos links distintos.
+    El mensaje lo manda una persona desde WhatsApp: acá solo se devuelve el link de WhatsApp
+    Web. Si la parada ya tenía link vigente se reutiliza, así el cliente no recibe dos links
+    distintos.
     Ruta sin salir = aviso de "en preparación"; ruta en camino = aviso de "salió" (RN-22).
     """
     parada, ruta, pedido = _cargar(sesion, parada_id)

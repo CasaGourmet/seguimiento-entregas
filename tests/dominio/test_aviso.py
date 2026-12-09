@@ -14,6 +14,7 @@ from seguimiento.dominio.aviso import (
     texto_aviso,
     texto_aviso_preparacion,
     tipo_de_aviso,
+    tipo_de_mensaje,
     url_whatsapp,
 )
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
@@ -200,3 +201,23 @@ def test_texto_de_preparacion_sin_nombre_sin_horario_y_link_al_final() -> None:
     assert "entre las" not in texto and "durante el día" not in texto
     assert texto.endswith(LINK)
     assert all(ord(c) <= 0xFFFF for c in texto)
+
+
+@pytest.mark.parametrize(
+    ("ruta", "parada", "fecha", "esperado"),
+    [
+        (EstadoRuta.PROGRAMADA, EstadoParada.PROGRAMADA, MANANA, TipoAviso.PREPARACION),
+        (EstadoRuta.PROGRAMADA, EstadoParada.PROGRAMADA, HOY, TipoAviso.PREPARACION),
+        (EstadoRuta.PROGRAMADA, EstadoParada.PROGRAMADA, date(2026, 11, 1), None),
+        (EstadoRuta.EN_CAMINO, EstadoParada.EN_CAMINO, HOY, TipoAviso.SALIO),
+        (EstadoRuta.EN_CAMINO, EstadoParada.LLEGANDO, HOY, TipoAviso.SALIO),
+        (EstadoRuta.EN_CAMINO, EstadoParada.ENTREGADA, HOY, None),
+        (EstadoRuta.EN_CAMINO, EstadoParada.NO_ENTREGADA, HOY, None),
+        (EstadoRuta.CERRADA, EstadoParada.ENTREGADA, HOY, None),
+    ],
+)
+def test_tipo_de_mensaje_para_copiar_a_mano(
+    ruta: EstadoRuta, parada: EstadoParada, fecha: date, esperado: TipoAviso | None
+) -> None:
+    """Igual que el aviso, pero sin mirar teléfono, si está activo ni si ya se mandó."""
+    assert tipo_de_mensaje(ruta, parada, fecha, HOY) is esperado

@@ -259,6 +259,8 @@ def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> N
         "aviso_texto": "Pendiente",
         "aviso_enviado": None,
         "aviso_pendiente": False,  # ya se entregó: no tiene sentido avisar (HU-13)
+        "link_disponible": True,  # se puede copiar el link (se pide aparte, no viene acá)
+        "mensaje_disponible": False,  # ya se entregó: no hay aviso que copiar
         "franja": "entre las 09:30 y las 11:30",
         "reprogramado": False,
         "tipo": "?",

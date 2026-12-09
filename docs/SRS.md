@@ -35,6 +35,7 @@
 | 0.12 | 09/12/2026 | Importador tolerante (hoja real del 09/12): "Hora" vale como "Hora aprox." (RN-03); la Fecha puede venir como dd/mm sin año, y el año se toma de las otras filas o, si ninguna lo trae, del día de la importación, con advertencia (RN-04); la localidad también se toma después de la última coma de la dirección cuando no hay " - " (RN-14). |
 | 0.13 | 09/12/2026 | Los avisos al cliente y el link del repartidor abren WhatsApp Web (https://web.whatsapp.com/send) en vez de wa.me, que abría WhatsApp Desktop, la app instalada en la PC, que no es el WhatsApp de Casa Gourmet (§14.2, CU-06, CU-07). Sigue siendo un solo mensaje por cliente (RN-22). El botón "Escribinos por WhatsApp" de la página del cliente sigue con wa.me. |
 | 0.14 | 09/12/2026 | Sonido de avisos en el tablero (RF-11 bis): con la pestaña abierta, aunque esté atrás o minimizada, suena cuando cambia una parada o una ruta; varios cambios juntos dan un solo sonido. El título de la pestaña cuenta los cambios sin ver. Opcional: cartel del navegador con el detalle. |
+| 0.15 | 09/12/2026 | Copiar el link y el mensaje de aviso desde el tablero (RF-24 bis, CU-07 FA-3): cuando el teléfono falta o está mal cargado, cada parada del tablero tiene "Copiar link" y "Copiar mensaje". El mensaje es el mismo texto que arma el botón de WhatsApp (RN-16, RN-22); copiarlo no marca el aviso como enviado. El link es el único de la parada (RN-22) y solo lo ve el panel, al apretar el botón: no viaja en el tablero ni en la URL de la petición (RNF-17). |
 
 ## 1. Introducción
 
@@ -350,6 +351,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
   - **FA-1:** el usuario puede tocar "Desmarcar enviado" (el sistema no puede saber si el mensaje se mandó de verdad).
   - **FA-2:** el usuario puede desactivar el aviso de una parada en cualquier momento antes de enviarlo (RN-08).
+  - **FA-3:** si el teléfono falta o está mal cargado, el usuario toca "Copiar link" o "Copiar mensaje" en la fila de la parada y lo manda por su cuenta. El sistema crea (o reutiliza) el mismo link de seguimiento de la parada (RN-22) y NO marca el aviso como enviado. "Copiar mensaje" copia el texto completo del aviso que corresponde (RN-16 o RN-22); para una parada ya entregada o no entregada, o de una ruta cerrada, solo hay link. Una parada quitada no tiene link.
 
 #### CU-08 Buscar pedido
 
@@ -694,6 +696,14 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 <!-- end list -->
 
   - CA: una parada desactivada no aparece en pendientes.
+
+<!-- end list -->
+
+  - **RF-24 bis — S — Copiar el link y el mensaje de aviso** de cada parada desde el tablero (CU-07 FA-3), para mandarlos a mano cuando no hay teléfono válido.
+
+<!-- end list -->
+
+  - CA: en una parada sin teléfono con la ruta EN_CAMINO, "Copiar mensaje" deja en el portapapeles el mismo texto que arma "Enviar" para una parada con teléfono, con el link de seguimiento al final; el aviso sigue sin enviar. El tablero no trae ningún link ni token: se piden recién al apretar el botón, con sesión y CSRF, y la respuesta no se guarda en caché.
 
 <!-- end list -->
 

@@ -448,3 +448,110 @@ def test_la_pantalla_del_tablero_trae_los_avisos(cliente: TestClient) -> None:
         "Activar",
     ):
         assert texto in html
+
+
+def _mensaje(cliente: TestClient, parada_id: int, csrf: dict[str, str] | None = None) -> Any:
+    return cliente.post(f"/api/panel/avisos/paradas/{parada_id}/mensaje", headers=csrf or {})
+
+
+def test_mensaje_para_copiar_sirve_sin_telefono_y_no_marca_el_aviso(
+    cliente: TestClient, engine: Engine
+) -> None:
+    """Cuando el teléfono falta, el panel copia el mismo texto que arma el botón de WhatsApp."""
+    sin_tel, con_tel = crear_ruta(
+        engine,
+        [
+            {"hora": hora(9, 30), "nombre": "Particular Juana Ficticia", "telefono": None},
+            {"hora": hora(9, 30), "nombre": "Particular Juana Ficticia"},
+        ],
+    )
+    csrf = entrar(cliente)
+    r = _mensaje(cliente, sin_tel, csrf)
+    assert r.status_code == 200, r.text
+    assert r.headers["cache-control"] == "no-store"
+    datos = r.json()
+    token = _token(engine, sin_tel)
+    assert datos["url_seguimiento"] == f"{BASE}/s/{token}"
+    assert datos["tipo"] == "SALIO"
+    assert datos["tiene_telefono"] is False
+    assert datos["texto"].startswith("¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió")
+    assert datos["texto"].endswith(f"{BASE}/s/{token}")
+    # Es el mismo texto que arma el botón de WhatsApp para una parada con teléfono.
+    enviado = cliente.post(f"/api/panel/avisos/paradas/{con_tel}/enviar", headers=csrf).json()
+    assert enviado["texto"].replace(_token(engine, con_tel), token) == datos["texto"]
+    # No toca el aviso: la parada sigue sin enviar.
+    with Session(engine) as s:
+        parada = s.get(Parada, sin_tel)
+        assert parada is not None and parada.aviso_enviado_en is None
+    # El link es el que ya existe: pedirlo de nuevo no hace otro.
+    assert _mensaje(cliente, sin_tel, csrf).json()["url_seguimiento"] == datos["url_seguimiento"]
+    with Session(engine) as s:
+        assert len(s.scalars(select(LinkAcceso).where(LinkAcceso.parada_id == sin_tel)).all()) == 1
+
+
+def test_mensaje_antes_de_salir_es_el_de_preparacion_y_comparte_link_con_el_aviso(
+    cliente: TestClient, engine: Engine
+) -> None:
+    (parada_id,) = crear_ruta(
+        engine, [{"nombre": "Particular Juana Ficticia"}], salir=False, fecha=MANANA
+    )
+    csrf = entrar(cliente)
+    datos = _mensaje(cliente, parada_id, csrf).json()
+    assert datos["tipo"] == "PREPARACION"
+    assert "está en preparación y lo entregamos mañana, viernes 20/11" in datos["texto"]
+    enviado = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf).json()
+    assert enviado["texto"] == datos["texto"]  # un solo link por cliente (RN-22)
+
+
+def test_mensaje_de_una_parada_entregada_da_solo_el_link_y_una_quitada_da_409(
+    cliente: TestClient, engine: Engine
+) -> None:
+    entregada, quitada = crear_ruta(engine, [{}, {}])
+    with Session(engine) as s:
+        cambiar_estado(s, entregada, EstadoParada.ENTREGADA, OrigenEvento.PANEL, AHORA)
+        cambiar_estado(s, quitada, EstadoParada.QUITADA, OrigenEvento.IMPORTACION, AHORA)
+        s.commit()
+    csrf = entrar(cliente)
+    datos = _mensaje(cliente, entregada, csrf).json()
+    assert datos["texto"] is None and datos["tipo"] is None
+    assert datos["url_seguimiento"].startswith(f"{BASE}/s/")
+    r = _mensaje(cliente, quitada, csrf)
+    assert r.status_code == 409
+    with Session(engine) as s:
+        assert s.scalars(select(LinkAcceso).where(LinkAcceso.parada_id == quitada)).first() is None
+    assert _mensaje(cliente, 999999, csrf).status_code == 404
+
+
+def test_mensaje_exige_sesion_y_proteccion_csrf(cliente: TestClient, engine: Engine) -> None:
+    (parada_id,) = crear_ruta(engine, [{}])
+    assert _mensaje(cliente, parada_id).status_code == 401
+    entrar(cliente)
+    assert _mensaje(cliente, parada_id).status_code == 403
+    with Session(engine) as s:
+        assert s.scalars(select(LinkAcceso)).first() is None  # sin permiso no se crea nada
+
+
+def test_el_tablero_ofrece_copiar_pero_no_trae_ningun_link(
+    cliente: TestClient, engine: Engine
+) -> None:
+    sin_tel, con_tel, entregada, quitada = crear_ruta(engine, [{"telefono": None}, {}, {}, {}])
+    with Session(engine) as s:
+        cambiar_estado(s, entregada, EstadoParada.ENTREGADA, OrigenEvento.PANEL, AHORA)
+        cambiar_estado(s, quitada, EstadoParada.QUITADA, OrigenEvento.IMPORTACION, AHORA)
+        s.commit()
+    csrf = entrar(cliente)
+    assert _mensaje(cliente, con_tel, csrf).status_code == 200  # ya hay un link creado
+    crudo = cliente.get("/api/panel/tablero?fecha=2026-11-19")
+    paradas = {p["id"]: p for p in crudo.json()["rutas"][0]["paradas"]}
+    assert (paradas[sin_tel]["link_disponible"], paradas[sin_tel]["mensaje_disponible"]) == (
+        True,
+        True,
+    )
+    assert (paradas[entregada]["link_disponible"], paradas[entregada]["mensaje_disponible"]) == (
+        True,
+        False,
+    )
+    assert paradas[quitada]["link_disponible"] is False
+    assert "/s/" not in crudo.text and _token(engine, con_tel) not in crudo.text
+    pagina = cliente.get("/tablero").text
+    assert "Copiar link" in pagina and "Copiar mensaje" in pagina

@@ -39,6 +39,23 @@ def tipo_de_aviso(estado_ruta: EstadoRuta) -> TipoAviso | None:
     }.get(estado_ruta)
 
 
+def tipo_de_mensaje(
+    estado_ruta: EstadoRuta, estado_parada: EstadoParada, fecha_ruta: date, hoy: date
+) -> TipoAviso | None:
+    """Qué texto de aviso corresponde a esta parada para COPIARLO a mano, o None si ninguno.
+
+    Misma lógica que el aviso, pero sin mirar teléfono, si está activo ni si ya se mandó: sirve
+    justamente cuando el teléfono falta o está mal cargado. Para una parada ya entregada, no
+    entregada o de una ruta cerrada no hay texto que mandar; queda solo el link.
+    """
+    tipo = tipo_de_aviso(estado_ruta)
+    if tipo is TipoAviso.PREPARACION:
+        listo = fecha_ruta >= hoy and estado_parada is EstadoParada.PROGRAMADA
+    else:
+        listo = tipo is TipoAviso.SALIO and estado_parada in ESTADOS_AVISABLES
+    return tipo if listo else None
+
+
 def cuando_se_entrega(fecha_ruta: date, hoy: date) -> str:
     """'hoy', 'mañana, jueves 04/12' o 'el jueves 04/12' (fechas en Argentina, RN-19)."""
     if fecha_ruta == hoy:

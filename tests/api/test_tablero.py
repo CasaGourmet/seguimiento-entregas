@@ -748,3 +748,89 @@ def test_el_login_tiene_jerarquia_y_no_cambia_el_aviso_de_seguridad(cliente: Tes
     assert 'class="ingreso"' in pagina and "Panel de seguimiento de entregas" in pagina
     r = cliente.post("/login", data={"usuario": "x", "clave": "y", "csrf": "z"})
     assert r.status_code == 403  # sin la cookie CSRF sigue rechazando igual que antes
+
+
+# --- Avisos de cambios con la pestaña abierta (notificaciones del navegador) ----------------
+
+
+def _correr_comparador(cliente: TestClient, tmp_path: Path, programa: str) -> Any:
+    """Corre en Node las funciones puras que comparan dos recargas del tablero."""
+    entrar(cliente)
+    html = cliente.get("/tablero").text
+    funciones = re.search(
+        r"(function cambiosDelTablero.*?)// Sonido tipo WhatsApp Web", html, flags=re.S
+    )
+    assert funciones
+    archivo = tmp_path / "comparador.js"
+    archivo.write_text(funciones.group(1) + programa, encoding="utf-8")
+    resultado = subprocess.run(["node", str(archivo)], capture_output=True, text=True, check=True)
+    import json
+
+    return json.loads(resultado.stdout)
+
+
+_ANTES = """
+const ruta = (id, estado, paradas) => ({ id, repartidor: 'Prueba ' + id, estado,
+  estado_texto: estado, paradas });
+const parada = (id, cliente, estado) => ({ id, cliente, estado, estado_texto: 'T-' + estado });
+const antes = { fecha: '2026-11-19', rutas: [ruta(1, 'PROGRAMADA', [
+  parada(10, 'Cliente Ficticio A', 'PROGRAMADA'), parada(11, 'Cliente Ficticio B', 'PROGRAMADA'),
+])] };
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="falta Node para revisar el JavaScript")
+def test_los_cambios_entre_recargas_se_juntan_en_una_lista(
+    cliente: TestClient, tmp_path: Path
+) -> None:
+    programa = (
+        _ANTES
+        + """
+const ahora = { fecha: '2026-11-19', rutas: [
+  ruta(1, 'EN_CAMINO', [parada(10, 'Cliente Ficticio A', 'ENTREGADA'),
+    parada(11, 'Cliente Ficticio B', 'PROGRAMADA'),
+    parada(12, 'Cliente Ficticio C', 'PROGRAMADA')]),
+  ruta(2, 'PROGRAMADA', [parada(20, 'Cliente Ficticio D', 'PROGRAMADA')]),
+] };
+console.log(JSON.stringify({
+  cambios: cambiosDelTablero(antes, ahora),
+  igual: cambiosDelTablero(antes, antes),
+  primera: cambiosDelTablero(null, ahora),
+  otraFecha: cambiosDelTablero(antes, { ...ahora, fecha: '2026-11-20' }),
+}));
+"""
+    )
+    r = _correr_comparador(cliente, tmp_path, programa)
+    assert r["cambios"] == [
+        "Ruta Prueba 1: EN_CAMINO",
+        "Cliente Ficticio A: T-ENTREGADA",
+        "Cliente Ficticio C: parada nueva",
+        "Ruta nueva: Prueba 2",  # una ruta nueva es UN aviso, no uno por parada
+    ]
+    # Sin cambios, en la primera carga o al cambiar de fecha no se avisa nada.
+    assert r["igual"] == r["primera"] == r["otraFecha"] == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="falta Node para revisar el JavaScript")
+def test_muchos_cambios_van_en_una_sola_notificacion_corta(
+    cliente: TestClient, tmp_path: Path
+) -> None:
+    programa = """
+const lista = ['a', 'b', 'c', 'd', 'e', 'f'];
+console.log(JSON.stringify([textoNotificacion(['a']), textoNotificacion(lista)]));
+"""
+    uno, varios = _correr_comparador(cliente, tmp_path, programa)
+    assert uno == {"titulo": "Tablero: 1 cambio", "cuerpo": "a"}
+    assert varios == {"titulo": "Tablero: 6 cambios", "cuerpo": "a\nb\nc\nd\ny 2 más"}
+
+
+def test_el_boton_activa_el_sonido_y_no_suena_si_se_esta_mirando(
+    cliente: TestClient,
+) -> None:
+    entrar(cliente)
+    pagina = cliente.get("/tablero").text
+    assert 'aria-pressed="false">Activar sonido de avisos</button>' in pagina
+    assert "new Contexto()" in pagina  # el sonido se arma en el navegador, sin archivo
+    assert "Notification.requestPermission()" in pagina  # cartelito opcional, al tocar el botón
+    assert "tag: 'tablero-cambios'" in pagina  # reemplaza la anterior: no se apilan
+    assert "!document.hidden && document.hasFocus()" in pagina

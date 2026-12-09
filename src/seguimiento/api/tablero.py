@@ -209,6 +209,7 @@ _PAGINA = """<h1>Tablero del día</h1>
 <input id="fecha" type="date">
 <button id="hoy" type="button">Hoy</button>
 <button id="actualizar" type="button">Actualizar ahora</button>
+<button id="avisos" type="button" aria-pressed="false">Activar sonido de avisos</button>
 <span id="estado" role="status" aria-live="polite"></span>
 </div>
 <div class="barra">
@@ -833,6 +834,8 @@ async function cargar() {
     if (!r.ok) throw new Error(String(r.status));
     const datos = await r.json();
     if (carga !== ultimaCarga) return;
+    avisarCambios(cambiosDelTablero(fotoAnterior, datos));
+    fotoAnterior = datos;
     ultimaBuena = datos.actualizado;
     dibujar(datos);
     $('aviso-error').hidden = true;
@@ -848,6 +851,118 @@ async function cargar() {
     }
   }
 }
+// Avisos de cambios con la pestaña abierta: cada recarga se compara con la anterior de la misma
+// fecha. Varios cambios juntos dan UN solo sonido y UNA sola notificación. Si se está mirando
+// el tablero no se avisa (lo que uno mismo marca también aparece en la recarga siguiente).
+const AVISOS_CLAVE = 'tablero-avisos';
+const TITULO_BASE = document.title;
+let fotoAnterior = null;
+let cambiosSinVer = 0;
+function cambiosDelTablero(antes, ahora) {
+  if (!antes || !ahora || antes.fecha !== ahora.fecha) return [];
+  const rutasAntes = new Map(antes.rutas.map((r) => [r.id, r]));
+  const paradasAntes = new Map();
+  antes.rutas.forEach((r) => r.paradas.forEach((p) => paradasAntes.set(p.id, p)));
+  const cambios = [];
+  ahora.rutas.forEach((r) => {
+    const ra = rutasAntes.get(r.id);
+    if (!ra) { cambios.push(`Ruta nueva: ${r.repartidor}`); return; }
+    if (ra.estado !== r.estado) cambios.push(`Ruta ${r.repartidor}: ${r.estado_texto}`);
+    r.paradas.forEach((p) => {
+      const pa = paradasAntes.get(p.id);
+      if (!pa) cambios.push(`${p.cliente}: parada nueva`);
+      else if (pa.estado !== p.estado) cambios.push(`${p.cliente}: ${p.estado_texto}`);
+    });
+  });
+  return cambios;
+}
+function textoNotificacion(cambios) {
+  const titulo = cambios.length === 1 ? 'Tablero: 1 cambio' : `Tablero: ${cambios.length} cambios`;
+  const resto = cambios.length > 4 ? [`y ${cambios.length - 4} más`] : [];
+  return { titulo, cuerpo: cambios.slice(0, 4).concat(resto).join('\\n') };
+}
+// Sonido tipo WhatsApp Web: dos tonos cortos armados en el navegador (sin archivo de audio).
+// El navegador solo deja sonar después de un toque en la página: por eso el botón, y al recargar
+// el primer toque en cualquier parte lo vuelve a habilitar.
+let audio = null;
+function avisosActivos() { return localStorage.getItem(AVISOS_CLAVE) === 'si'; }
+function prepararAudio() {
+  const Contexto = window.AudioContext || window.webkitAudioContext;
+  if (!Contexto) return null;
+  if (!audio) audio = new Contexto();
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+  return audio;
+}
+function sonar() {
+  const ctx = prepararAudio();
+  if (!ctx || ctx.state !== 'running') return;
+  [[880, 0], [1320, 0.16]].forEach(([frecuencia, desde]) => {
+    const tono = ctx.createOscillator();
+    const volumen = ctx.createGain();
+    const t = ctx.currentTime + desde;
+    tono.type = 'sine';
+    tono.frequency.value = frecuencia;
+    volumen.gain.setValueAtTime(0.0001, t);
+    volumen.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+    volumen.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    tono.connect(volumen).connect(ctx.destination);
+    tono.start(t);
+    tono.stop(t + 0.15);
+  });
+}
+function pintarBotonAvisos() {
+  const activos = avisosActivos();
+  $('avisos').textContent = activos
+    ? 'Sonido activado (tocá para apagar)' : 'Activar sonido de avisos';
+  $('avisos').setAttribute('aria-pressed', String(activos));
+}
+async function alternarAvisos() {
+  if (avisosActivos()) {
+    localStorage.removeItem(AVISOS_CLAVE);
+    pintarBotonAvisos();
+    return;
+  }
+  if (!prepararAudio()) {
+    mostrarMensaje('error', 'Este navegador no puede reproducir el sonido de avisos.');
+    return;
+  }
+  localStorage.setItem(AVISOS_CLAVE, 'si');
+  pintarBotonAvisos();
+  sonar();  // de prueba: así se sabe que el volumen está bien
+  mostrarMensaje('ok', 'Listo: con esta pestaña abierta (aunque estés en otra pestaña o ' +
+    'minimizada) suena cuando cambia una parada o una ruta.');
+  // Además, si el navegador lo permite, un cartelito de Windows con el detalle. Es opcional:
+  // si se lo bloquea, el sonido y el contador en la pestaña siguen andando.
+  if ('Notification' in window && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch (e) { /* sin cartelito */ }
+  }
+}
+function avisarCambios(cambios) {
+  if (!cambios.length || (!document.hidden && document.hasFocus())) return;
+  cambiosSinVer += cambios.length;
+  document.title = `(${cambiosSinVer}) ${TITULO_BASE}`;
+  if (!avisosActivos()) return;
+  sonar();
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const { titulo, cuerpo } = textoNotificacion(cambios);
+  const n = new Notification(titulo, {
+    body: cuerpo, tag: 'tablero-cambios', renotify: true, silent: true,
+  });
+  n.onclick = () => { window.focus(); n.close(); };
+}
+function cambiosVistos() {
+  if (document.hidden) return;
+  cambiosSinVer = 0;
+  document.title = TITULO_BASE;
+}
+document.addEventListener('visibilitychange', cambiosVistos);
+window.addEventListener('focus', cambiosVistos);
+$('avisos').addEventListener('click', alternarAvisos);
+// Al recargar la página, el primer toque o tecla vuelve a habilitar el sonido.
+['pointerdown', 'keydown'].forEach((tipo) => document.addEventListener(tipo, () => {
+  if (avisosActivos()) prepararAudio();
+}));
+pintarBotonAvisos();
 const inicial = new URLSearchParams(location.search).get('fecha');
 $('fecha').value = /^\\d{4}-\\d{2}-\\d{2}$/.test(inicial || '') ? inicial : hoy;
 $('fecha').addEventListener('change', () => { if ($('fecha').value) cargar(); });

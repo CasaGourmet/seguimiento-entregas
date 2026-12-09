@@ -5,7 +5,7 @@ al confirmar, el panel vuelve a mandar el mismo archivo y se lo lee de nuevo ant
 Todo cuelga de `/api/panel` detrás de la sesión (RF-01), y la subida exige el token CSRF.
 """
 
-from datetime import time
+from datetime import datetime, time
 from html import escape
 from pathlib import PureWindowsPath
 from typing import Annotated, Any
@@ -31,6 +31,7 @@ from seguimiento.dominio.hoja_ruta import (
     leer_hoja_de_ruta,
 )
 from seguimiento.dominio.reimportacion import PlanReimportacion
+from seguimiento.dominio.tiempo import a_art
 from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.lector_excel import TAMANO_MAXIMO, ArchivoInvalido, leer_solapas
 from seguimiento.infra.modelos import Usuario
@@ -165,18 +166,19 @@ def _cuerpo(
     }
 
 
-async def _leer(archivo: UploadFile) -> Lectura:
+async def _leer(archivo: UploadFile, ahora: datetime) -> Lectura:
     contenido = await archivo.read(TAMANO_MAXIMO + 1)
     try:
-        return leer_hoja_de_ruta(leer_solapas(contenido))
+        # El día de Argentina sirve para deducir el año de una fecha "dd/mm" (RN-04).
+        return leer_hoja_de_ruta(leer_solapas(contenido), hoy=a_art(ahora).date())
     except ArchivoInvalido as error:
         return Lectura(errores=(ErrorImportacion(None, None, str(error)),))
 
 
 @router.post("/vista-previa")
-async def vista_previa(archivo: ArchivoDep, sesion: SesionDep) -> dict[str, Any]:
+async def vista_previa(archivo: ArchivoDep, sesion: SesionDep, ahora: RelojDep) -> dict[str, Any]:
     """Lee el archivo y muestra lo que encontró, sin guardar nada (CU-02 paso 3)."""
-    lectura = await _leer(archivo)
+    lectura = await _leer(archivo, ahora)
     errores, advertencias = revisar_contra_la_base(sesion, lectura)
     return _cuerpo(lectura, errores, advertencias, planes_de_reimportacion(sesion, lectura))
 
@@ -194,7 +196,7 @@ async def confirmar(
     Si la ruta ya existe se reimporta conservando estados e historial (CU-03). Si esa ruta ya
     salió y hay cambios, hace falta una confirmación adicional (409 hasta que llegue).
     """
-    lectura = await _leer(archivo)
+    lectura = await _leer(archivo, ahora)
     errores, advertencias = revisar_contra_la_base(sesion, lectura)
     if errores or not lectura.importable:
         return JSONResponse(

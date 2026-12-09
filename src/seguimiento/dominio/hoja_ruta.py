@@ -8,6 +8,10 @@ lector es tolerante donde ya se vieron variantes (HU-02b, hojas reales del 19 al
   * Columna "Dirección" en lugar de "Dirección para entrega".
   * Solapas que no son rutas (por ejemplo "Pedidos Bondarea") se ignoran y se avisa.
   * Paradas sin comprobante (un trámite, un retiro) no se cargan y se avisa.
+  * Columna "Hora" en lugar de "Hora aprox." (hoja real del 09/12/2026).
+  * Fecha "dd/mm" sin año (hoja real del 09/12/2026): el año se toma de las otras filas que lo
+    traen; si ninguna lo trae, del día de la importación (el año que deja la ruta más cerca de
+    ese día, para que una hoja del 02/01 cargada el 31/12 caiga en el año siguiente).
 
 Funciones puras: reciben las solapas ya leídas del Excel (listas de filas con los valores de las
 celdas) y devuelven las rutas o la lista completa de errores. Sin base de datos ni web (RNF-31).
@@ -42,7 +46,10 @@ COLUMNAS = (
 )
 
 # Alias aceptados por columna (comparados ya normalizados, ver `_columna`).
-_ALIAS = {"Dirección para entrega": ("direccion",)}
+_ALIAS = {
+    "Hora aprox.": ("hora", "hora aproximada"),
+    "Dirección para entrega": ("direccion",),
+}
 
 _INICIO_TITULO = re.compile(r"^Ruta\s+(\d{1,2})/(\d{1,2})(?![/\d])\s*(.*)$", re.IGNORECASE)
 _SALIDA = re.compile(
@@ -59,6 +66,7 @@ _PARENTESIS = re.compile(r"\([^)]*\)")
 _DIAS = {"lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"}
 _HORA = re.compile(r"^(\d{1,2}):(\d{2})(?::\d{2})?$")
 _FECHA = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})$")
+_FECHA_SIN_ANIO = re.compile(r"^(\d{1,2})/(\d{1,2})$")
 _ENTERO = re.compile(r"^\d+$")
 
 
@@ -138,11 +146,21 @@ class Lectura:
 
 
 def localidad_de(direccion: str) -> str | None:
-    """El texto después del último " - " de la dirección (RN-14); si no hay, None."""
-    if " - " not in direccion:
+    """La localidad, al final de la dirección (RN-14); si no se reconoce, None.
+
+    Es el texto después del último " - " ("Calle 123 - Martínez"). Si no hay guion, el texto
+    después de la última coma ("Calle 123, Don Torcuato", hoja real del 09/12/2026), siempre que
+    no tenga números: así "Calle 123, Depto 4B" no da "Depto 4B" como localidad.
+    """
+    if " - " in direccion:
+        resto = direccion.rsplit(" - ", 1)[1].strip()
+        return resto or None
+    if "," not in direccion:
         return None
-    resto = direccion.rsplit(" - ", 1)[1].strip()
-    return resto or None
+    resto = direccion.rsplit(",", 1)[1].strip(" .")
+    if not resto or re.search(r"\d", resto) or not re.search(r"[^\W\d_]", resto):
+        return None
+    return resto
 
 
 def _texto(valor: Any) -> str:
@@ -205,6 +223,36 @@ def _fecha_de_celda(valor: Any) -> date | None:
         return date(anio, int(m.group(2)), int(m.group(1)))
     except ValueError:
         return None
+
+
+def _dia_y_mes_de_celda(valor: Any) -> tuple[int, int] | None:
+    """Fecha "dd/mm" sin año (texto). None si la celda no tiene esa forma."""
+    if isinstance(valor, date | datetime):
+        return None
+    m = _FECHA_SIN_ANIO.match(_texto(valor))
+    if m is None:
+        return None
+    dia, mes = int(m.group(1)), int(m.group(2))
+    if not (1 <= dia <= 31 and 1 <= mes <= 12):
+        return None
+    return dia, mes
+
+
+def anio_mas_cercano(dia: int, mes: int, hoy: date) -> int | None:
+    """El año que deja el dd/mm más cerca de `hoy` (el anterior, el mismo o el siguiente).
+
+    Así una hoja del 02/01 importada el 31/12 cae en el año siguiente, y una del 31/12 importada
+    el 02/01 (una reimportación tardía), en el anterior. None si el día no existe en ninguno.
+    """
+    candidatos = []
+    for anio in (hoy.year - 1, hoy.year, hoy.year + 1):
+        try:
+            candidatos.append(date(anio, mes, dia))
+        except ValueError:
+            continue
+    if not candidatos:
+        return None
+    return min(candidatos, key=lambda f: abs((f - hoy).days)).year
 
 
 def _vacia(solapa: Solapa) -> bool:
@@ -370,10 +418,12 @@ def _celda(fila: Sequence[Any], posicion: int) -> Any:
     return fila[posicion] if posicion < len(fila) else None
 
 
-def leer_hoja_de_ruta(solapas: Sequence[Solapa]) -> Lectura:
+def leer_hoja_de_ruta(solapas: Sequence[Solapa], hoy: date | None = None) -> Lectura:
     """Lee todas las solapas. Si hay un solo error, `rutas` queda vacía (RF-06).
 
     El comprobante no puede repetirse en todo el archivo, aunque esté en otra solapa (RN-05 a).
+    `hoy` (fecha de Argentina) sirve solo para deducir el año cuando ninguna fila lo trae
+    (fechas "dd/mm"); sin `hoy`, eso es un error.
     """
     errores: list[ErrorImportacion] = []
     rutas: list[RutaLeida] = []
@@ -387,7 +437,7 @@ def leer_hoja_de_ruta(solapas: Sequence[Solapa]) -> Lectura:
         if not _parece_una_ruta(solapa):
             ignoradas.append(solapa.nombre)  # RN-01: por ejemplo "Pedidos Bondarea"
             continue
-        ruta = _leer_solapa(solapa, vistos, errores)
+        ruta = _leer_solapa(solapa, vistos, errores, hoy)
         if ruta is None:
             continue
         clave = (ruta.fecha, normalizar_repartidor(ruta.repartidor))
@@ -421,6 +471,7 @@ def _leer_solapa(
     solapa: Solapa,
     vistos: dict[str, tuple[str, int]],
     errores: list[ErrorImportacion],
+    hoy: date | None = None,
 ) -> RutaLeida | None:
     antes = len(errores)
     titulo = _buscar_titulo(solapa, errores)
@@ -433,6 +484,7 @@ def _leer_solapa(
     advertencias: list[Advertencia] = []
     ordenes: set[int] = set()
     anio: int | None = None
+    sin_anio = False  # alguna fila trae la fecha como "dd/mm"
 
     for posicion in range(indice + 1, len(solapa.filas)):
         fila = solapa.filas[posicion]
@@ -464,8 +516,14 @@ def _leer_solapa(
 
         crudo_fecha = _celda(fila, col["Fecha"])
         fecha = _fecha_de_celda(crudo_fecha)
-        if fecha is None:
-            error("la fecha falta o no tiene formato dd/mm/aa (RN-04)")
+        dia_y_mes = None if fecha is not None else _dia_y_mes_de_celda(crudo_fecha)
+        fecha_valida = fecha is not None or dia_y_mes is not None
+        if dia_y_mes is not None:
+            if dia_y_mes != (titulo.dia, titulo.mes):
+                error("la fecha no coincide con el título (RN-04)")
+            sin_anio = True
+        elif fecha is None:
+            error("la fecha falta o no tiene formato dd/mm, dd/mm/aa o dd/mm/aaaa (RN-04)")
         elif (fecha.day, fecha.month) != (titulo.dia, titulo.mes):
             error("la fecha no coincide con el título (RN-04)")
         elif anio is None:
@@ -473,7 +531,7 @@ def _leer_solapa(
         elif fecha.year != anio:
             error("la fecha tiene un año distinto al de las otras filas (RN-04)")
 
-        crudo_hora = _celda(fila, col["Hora aprox."])
+        crudo_hora = _celda(fila, col["Hora aprox."])  # o "Hora"
         hora = None
         if _texto(crudo_hora) == "" and not isinstance(crudo_hora, time | datetime):
             advertencias.append(Advertencia(numero, "sin hora aproximada"))
@@ -518,7 +576,7 @@ def _leer_solapa(
             )
             advertencias.append(Advertencia(numero, motivo))
 
-        if fecha is not None:
+        if fecha_valida:
             leidas.append(
                 ParadaLeida(
                     fila=numero,
@@ -542,7 +600,23 @@ def _leer_solapa(
         errores.append(
             ErrorImportacion(solapa.nombre, None, "ninguna parada tiene comprobante (RN-04)")
         )
-    if len(errores) > antes or anio is None:
+    if len(errores) > antes:
+        return None
+    if anio is None and sin_anio:
+        # Ninguna fila trae el año: se deduce del día de la importación y se avisa.
+        anio = anio_mas_cercano(titulo.dia, titulo.mes, hoy) if hoy is not None else None
+        if anio is None:
+            motivo = (
+                "la fecha no dice el año y no se pudo deducir: usá dd/mm/aa (RN-04)"
+                if hoy is None
+                else "el título tiene una fecha inválida (RN-02)"
+            )
+            errores.append(ErrorImportacion(solapa.nombre, None, motivo))
+            return None
+        advertencias.insert(
+            0, Advertencia(None, f"la fecha no dice el año: se tomó {anio} (RN-04)")
+        )
+    if anio is None:
         return None
 
     if titulo.salida is None:

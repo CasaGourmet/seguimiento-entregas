@@ -94,3 +94,12 @@ def test_cobrar_efectivo_no_aparece_si_no_es_efectivo(pago: FormaPago) -> None:
 )
 def test_entregado_solo_en_paradas_abiertas(estado: EstadoParada, esperado: bool) -> None:
     assert puede_entregar(estado) is esperado
+
+
+def test_maps_no_repite_la_localidad_que_ya_esta_en_la_direccion() -> None:
+    assert _destino(url_maps("Calle Inventada 10, Don Inventado", "Don Inventado")) == (
+        "Calle Inventada 10, Don Inventado, Buenos Aires, Argentina"
+    )
+    assert _destino(url_maps("Calle Inventada 10 - Martínez", "Martínez")) == (
+        "Calle Inventada 10 - Martínez, Buenos Aires, Argentina"
+    )

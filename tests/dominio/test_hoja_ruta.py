@@ -220,7 +220,7 @@ def test_filas_con_errores_de_datos() -> None:
         "falta la razón social (RN-04)",
         "falta la dirección para entrega (RN-04)",
         "la fecha tiene un año distinto al de las otras filas (RN-04)",
-        "la fecha falta o no tiene formato dd/mm/aa (RN-04)",
+        "la fecha falta o no tiene formato dd/mm, dd/mm/aa o dd/mm/aaaa (RN-04)",
     ]
 
 
@@ -285,6 +285,11 @@ def test_formas_de_pago_y_reprogramado_vienen_del_comentario() -> None:
         ("A - B - Pilar", "Pilar"),
         ("Sin localidad 123", None),
         ("Termina en guion - ", None),
+        # Hoja real del 09/12/2026: localidad después de la coma, sin guion.
+        ("Calle Inventada 3199, Don Torcuato", "Don Torcuato"),
+        ("Calle Inventada 10, Barrio Ficticio, Pilar", "Pilar"),
+        ("Calle Inventada 10, Depto 4B", None),  # con números no es una localidad
+        ("Calle Inventada 10, ", None),
     ],
 )
 def test_localidad_es_lo_que_sigue_al_ultimo_guion(direccion: str, esperada: str | None) -> None:
@@ -464,3 +469,102 @@ def test_dos_camionetas_el_mismo_dia_son_dos_rutas() -> None:
     )
     lectura = leer_hoja_de_ruta([solapa(), otra])
     assert [r.repartidor for r in lectura.rutas] == ["Sergio", "Camioneta Dos"]
+
+
+# --- Hoja real del 09/12/2026: "Hora" y fecha "dd/mm" sin año (acá con datos inventados) ------
+
+HOY = date(2026, 11, 19)
+
+
+def test_la_columna_hora_sirve_como_hora_aprox() -> None:
+    s = solapa()
+    s.filas[3] = ["Orden", "Hora", *COLUMNAS[2:]]
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable
+    assert lectura.rutas[0].paradas[0].hora == time(9, 40)
+
+
+def test_el_encabezado_con_espacios_de_mas_se_reconoce() -> None:
+    s = solapa()
+    s.filas[3] = [
+        "Orden ",
+        " Hora ",
+        "Fecha",
+        "Razón social",
+        "Dirección ",
+        "Teléfono",
+        "Comentario",
+    ]
+    assert leer_hoja_de_ruta([s]).importable
+
+
+def test_la_fecha_sin_anio_toma_el_anio_del_dia_de_importacion_y_avisa() -> None:
+    s = solapa(paradas=0)
+    s.filas.extend([parada(1, fecha="19/11"), parada(2, fecha="19/11")])
+    lectura = leer_hoja_de_ruta([s], hoy=HOY)
+    assert lectura.importable
+    ruta = lectura.rutas[0]
+    assert ruta.fecha == date(2026, 11, 19)
+    assert "la fecha no dice el año: se tomó 2026 (RN-04)" in [a.motivo for a in ruta.advertencias]
+
+
+def test_la_fecha_sin_anio_usa_el_anio_de_las_otras_filas_sin_avisar() -> None:
+    s = solapa(paradas=0)
+    s.filas.extend([parada(1, fecha="19/11"), parada(2, fecha=datetime(2025, 11, 19))])
+    lectura = leer_hoja_de_ruta([s], hoy=HOY)
+    assert lectura.importable
+    ruta = lectura.rutas[0]
+    assert ruta.fecha == date(2025, 11, 19)
+    assert not any("no dice el año" in a.motivo for a in ruta.advertencias)
+
+
+@pytest.mark.parametrize(
+    ("titulo", "fecha", "hoy", "esperada"),
+    [
+        ("Ruta 02/01 - Sergio", "02/01", date(2026, 12, 31), date(2027, 1, 2)),
+        ("Ruta 31/12 - Sergio", "31/12", date(2027, 1, 2), date(2026, 12, 31)),
+        ("Ruta 09/12 - Sergio", "9/12", date(2026, 12, 8), date(2026, 12, 9)),
+    ],
+)
+def test_la_fecha_sin_anio_cae_en_el_anio_mas_cercano(
+    titulo: str, fecha: str, hoy: date, esperada: date
+) -> None:
+    s = solapa(titulo=titulo, paradas=0)
+    s.filas.append(parada(1, fecha=fecha))
+    lectura = leer_hoja_de_ruta([s], hoy=hoy)
+    assert lectura.importable
+    assert lectura.rutas[0].fecha == esperada
+
+
+def test_la_fecha_sin_anio_tiene_que_coincidir_con_el_titulo() -> None:
+    s = solapa(paradas=0)
+    s.filas.extend([parada(1, fecha="20/11"), parada(2, fecha="19/11")])
+    motivos = [e.motivo for e in leer_hoja_de_ruta([s], hoy=HOY).errores]
+    assert motivos == ["la fecha no coincide con el título (RN-04)"]
+
+
+def test_la_fecha_sin_anio_y_sin_dia_de_referencia_es_un_error() -> None:
+    s = solapa(paradas=0)
+    s.filas.append(parada(1, fecha="19/11"))
+    assert errores_de(leer_hoja_de_ruta([s])) == [
+        "Solapa 'Hoja 1': la fecha no dice el año y no se pudo deducir: usá dd/mm/aa (RN-04)"
+    ]
+
+
+def test_29_de_febrero_sin_anio_busca_un_anio_bisiesto_cercano() -> None:
+    s = solapa(titulo="Ruta 29/02 - Sergio", paradas=0)
+    s.filas.append(parada(1, fecha="29/02"))
+    lectura = leer_hoja_de_ruta([s], hoy=date(2028, 2, 27))
+    assert lectura.rutas[0].fecha == date(2028, 2, 29)
+
+
+@pytest.mark.parametrize(
+    "fecha", ["19/11/26", "19/11/2026", datetime(2026, 11, 19), date(2026, 11, 19)]
+)
+def test_siguen_valiendo_las_fechas_con_anio(fecha: Any) -> None:
+    s = solapa(paradas=0)
+    s.filas.append(parada(1, fecha=fecha))
+    lectura = leer_hoja_de_ruta([s], hoy=HOY)
+    assert lectura.importable
+    assert lectura.rutas[0].fecha == date(2026, 11, 19)
+    assert not any("no dice el año" in a.motivo for a in lectura.rutas[0].advertencias)

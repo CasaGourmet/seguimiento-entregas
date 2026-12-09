@@ -3,6 +3,7 @@
 import re
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from openpyxl import Workbook
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import Evento, Importacion, Parada, Pedido, Ruta
@@ -337,3 +339,64 @@ def test_formato_real_se_importa_con_avisos(cliente: TestClient, engine: Engine)
     r = cliente.post(IMPORTAR, files=files, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 201
     assert cuentas(engine) == [1, 1, 2, 2, 2]
+
+
+def _excel_del_09_12() -> bytes:
+    """Como la hoja real del 09/12/2026 (con datos inventados): columna "Hora" en lugar de
+    "Hora aprox.", fecha "dd/mm" sin año, columna "Tipo" en el medio, "Dirección " con un espacio
+    al final y la localidad después de la coma."""
+    libro = Workbook()
+    ruta = libro.active
+    assert ruta is not None
+    ruta.title = "Ruta 09-12"
+    ruta["A1"] = "Entregas a clientes"
+    ruta["A2"] = "Ruta 09/12 - Juan - salida 9:30 Calle Depósito 1, Localidad Uno - 2 entregas"
+    ruta.append([])
+    ruta.append(
+        ["Orden", "Hora", "Fecha", "Razón social", "Tipo", "Dirección ", "Teléfono", "Comentario"]
+    )
+    ruta.append(
+        [
+            1,
+            "9:41",
+            "09/12",
+            "Cliente Uno",
+            "M",
+            "Calle 1, Don Inventado",
+            "1100000001",
+            "FA0010-00009981 - recibe hasta 13:30",
+        ]
+    )
+    ruta.append(
+        [
+            2,
+            "10:09",
+            "09/12",
+            "Cliente Dos",
+            "P",
+            "Calle 2, Villa Ficticia",
+            "1100000002",
+            "FB0010-00009982 - abona en efectivo",
+        ]
+    )
+    salida = BytesIO()
+    libro.save(salida)
+    return salida.getvalue()
+
+
+def test_hora_y_fecha_sin_anio_del_09_12_se_importan(cliente: TestClient, engine: Engine) -> None:
+    app.dependency_overrides[reloj] = lambda: datetime(2026, 12, 9, 11, 0, tzinfo=UTC)
+    csrf = entrar(cliente)
+    files = {"archivo": ("09-12.xlsx", _excel_del_09_12(), XLSX)}
+    vista = cliente.post(VISTA, files=files, headers={"X-CSRF-Token": csrf}).json()
+    assert vista["puede_confirmar"] is True, vista
+    (ruta,) = vista["rutas"]
+    assert ruta["fecha"] == "2026-12-09"
+    assert [p["hora"] for p in ruta["paradas"]] == ["09:41", "10:09"]
+    assert [p["localidad"] for p in ruta["paradas"]] == ["Don Inventado", "Villa Ficticia"]
+    assert {"fila": None, "motivo": "la fecha no dice el año: se tomó 2026 (RN-04)"} in ruta[
+        "advertencias"
+    ]
+    r = cliente.post(IMPORTAR, files=files, headers={"X-CSRF-Token": csrf})
+    assert r.status_code == 201, r.text
+    assert r.json()["rutas"][0]["fecha"] == "2026-12-09"

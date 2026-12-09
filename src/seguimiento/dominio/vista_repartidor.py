@@ -22,7 +22,10 @@ def url_maps(direccion: str | None, localidad: str | None) -> str | None:
     calle = (direccion or "").strip()
     if not calle:
         return None
-    partes = [calle, (localidad or "").strip(), "Buenos Aires", "Argentina"]
+    lugar = (localidad or "").strip()
+    if lugar and calle.casefold().endswith(lugar.casefold()):
+        lugar = ""  # "Calle 1, Pilar" ya la trae: no repetirla
+    partes = [calle, lugar, "Buenos Aires", "Argentina"]
     destino = ", ".join(p for p in partes if p)
     consulta = urlencode({"api": "1", "destination": destino}, quote_via=quote)
     return f"https://www.google.com/maps/dir/?{consulta}"

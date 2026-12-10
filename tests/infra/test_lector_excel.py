@@ -83,16 +83,14 @@ def test_invalidos_con_un_defecto_dan_ese_error_y_ninguna_ruta(
     assert not lectura.importable
 
 
-def test_parada_sin_comprobante_no_se_carga_pero_el_resto_si() -> None:
+def test_parada_sin_comprobante_se_carga_con_aviso() -> None:
     """HU-02b: antes era un error que frenaba todo; ahora es una advertencia (RN-04)."""
     lectura = leer("invalido_sin_comprobante.xlsx")
     assert lectura.errores == ()
     (ruta,) = lectura.rutas
-    assert len(ruta.paradas) == 25
-    assert 7 not in [p.orden for p in ruta.paradas]
-    assert (11, "sin comprobante: no se carga, ese cliente no recibe aviso") in [
-        (a.fila, a.motivo) for a in ruta.advertencias
-    ]
+    assert len(ruta.paradas) == 26
+    assert 7 in [p.orden for p in ruta.paradas]
+    assert any(a.fila == 11 and "sin comprobante" in a.motivo for a in ruta.advertencias)
 
 
 def test_sin_titulo() -> None:

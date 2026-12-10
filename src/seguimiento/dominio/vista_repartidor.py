@@ -1,4 +1,4 @@
-"""Vista del recorrido del repartidor (HU-08; SRS RF-16, RF-21): enlaces y etiquetas.
+"""Vista del recorrido del repartidor (HU-08; SRS RF-16, RF-21, RF-21 bis): enlaces y etiquetas.
 
 Funciones puras: sin base de datos ni web (RNF-31).
 """
@@ -14,8 +14,15 @@ _MIN_DIGITOS_LLAMABLES = 6
 _ABIERTAS = (EstadoParada.PROGRAMADA, EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO)
 
 
-def url_maps(direccion: str | None, localidad: str | None) -> str | None:
-    """Navegación de Google Maps hacia `<dirección>, <localidad>, Buenos Aires, Argentina`.
+# Google Maps abre como mucho 9 paradas intermedias más el destino en la app y en la web de
+# escritorio (en el navegador del celular, solo 3). Y una dirección de Maps no puede pasar de
+# 2.048 caracteres. Ver https://developers.google.com/maps/documentation/urls/get-started
+MAX_PARADAS_MAPS = 10
+MAX_LARGO_URL_MAPS = 2048
+
+
+def destino_maps(direccion: str | None, localidad: str | None) -> str | None:
+    """`<dirección>, <localidad>, Buenos Aires, Argentina`, como lo busca Google Maps.
 
     Sin dirección no hay a dónde ir: devuelve None. Sin localidad usa solo la dirección.
     """
@@ -26,7 +33,14 @@ def url_maps(direccion: str | None, localidad: str | None) -> str | None:
     if lugar and calle.casefold().endswith(lugar.casefold()):
         lugar = ""  # "Calle 1, Pilar" ya la trae: no repetirla
     partes = [calle, lugar, "Buenos Aires", "Argentina"]
-    destino = ", ".join(p for p in partes if p)
+    return ", ".join(p for p in partes if p)
+
+
+def url_maps(direccion: str | None, localidad: str | None) -> str | None:
+    """Navegación de Google Maps hacia el destino de `destino_maps`, o None sin dirección."""
+    destino = destino_maps(direccion, localidad)
+    if destino is None:
+        return None
     consulta = urlencode({"api": "1", "destination": destino}, quote_via=quote)
     return f"https://www.google.com/maps/dir/?{consulta}"
 

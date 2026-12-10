@@ -12,6 +12,9 @@ muestra "Deshacer" durante 2 minutos (HU-11): solo para la última acción y una
 En las otras paradas abiertas hay un botón "Voy a esta" (RN-12 bis): si el repartidor cambia el
 orden, toca ahí y esa pasa a ser la "Llegando". No ofrece "Deshacer": para volver, toca "Voy a
 esta" en la que corresponde.
+Arriba, "Abrir en Maps las próximas N paradas" (RF-21 bis) carga en Google Maps de una sola vez
+hasta 10 paradas abiertas en el orden de la hoja (la "Llegando" primero). Se arma en el celular con
+lo que se ve, así que al tocarlo de nuevo trae las siguientes que quedan.
 
 Sin señal (HU-12, RF-20, CU-17): un service worker (`GET /r/sw.js`) guarda la pantalla en la
 primera visita y la sirve cuando no hay conexión; la página guarda en IndexedDB la última ruta, la
@@ -32,7 +35,10 @@ from seguimiento.api.paradas import AhoraDep, SesionDep
 from seguimiento.dominio.entidades import EstadoParada, FormaPago
 from seguimiento.dominio.tablero import TEXTO_ESTADO
 from seguimiento.dominio.vista_repartidor import (
+    MAX_LARGO_URL_MAPS,
+    MAX_PARADAS_MAPS,
     cobrar_efectivo,
+    destino_maps,
     puede_entregar,
     url_maps,
     url_telefono,
@@ -61,6 +67,7 @@ def _parada(p: ParadaDelRepartidor) -> dict[str, Any]:
         "telefono_url": url_telefono(p.telefono),
         "comentario": p.comentario,
         "maps_url": url_maps(p.direccion, p.localidad),
+        "maps_destino": destino_maps(p.direccion, p.localidad),  # para "próximas paradas"
         "estado": p.estado.value,
         "estado_texto": TEXTO_ESTADO[p.estado],
         "cobrar_efectivo": cobrar_efectivo(p.forma_pago, p.estado),
@@ -144,11 +151,17 @@ header{padding:12px 16px 14px;background:#1a1a1a;color:#fff}
 header h1{margin:0;font-size:1.25rem;line-height:1.2}
 header p{margin:2px 0 0;font-size:1rem}
 #progreso{margin-top:8px;font-weight:700}
-#progreso[hidden],#ir-proxima[hidden]{display:none}
+#progreso[hidden],#ir-proxima[hidden],#maps-tramo[hidden],#maps-nota[hidden]{display:none}
 #ir-proxima{display:block;width:100%;min-height:48px;margin-top:10px;padding:8px 12px;
 border:2px solid #fff;border-radius:10px;background:transparent;color:#fff;font-weight:700;
 text-align:left}
 #ir-proxima:focus-visible{outline-color:#fff}
+#maps-tramo{display:flex;flex-direction:column;justify-content:center;min-height:52px;
+margin-top:10px;padding:8px 12px;border-radius:10px;background:var(--azul);color:#fff;
+font-weight:700;line-height:1.25;text-decoration:none}
+#maps-tramo small{font-size:.9375rem;font-weight:600}
+#maps-tramo:focus-visible{outline-color:#fff}
+#maps-nota{margin:6px 0 0;font-size:1rem}
 main{padding:12px 16px 176px;max-width:36rem;margin:0 auto}
 #mensaje{margin:0;padding:24px 8px 8px;font-size:1.125rem;text-align:center}
 #reintentar[hidden],#mensaje[hidden]{display:none}
@@ -253,7 +266,8 @@ font-variant-numeric:tabular-nums}
 </style></head><body>
 <header><h1>Mi recorrido</h1><p id="encabezado"></p>
 <p id="progreso" hidden></p>
-<button type="button" id="ir-proxima" hidden></button></header>
+<button type="button" id="ir-proxima" hidden></button>
+<a id="maps-tramo" hidden></a><p id="maps-nota" hidden></p></header>
 <main><div id="estado" role="status" hidden></div>
 <p id="mensaje" role="status">Cargando tu ruta…</p>
 <button type="button" class="grande secundario" id="reintentar" hidden>Reintentar</button>
@@ -300,6 +314,8 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
   var lista = document.getElementById("paradas");
   var progreso = document.getElementById("progreso");
   var irProxima = document.getElementById("ir-proxima");
+  var mapsTramo = document.getElementById("maps-tramo");
+  var mapsNota = document.getElementById("maps-nota");
   var dialogo = document.getElementById("cobro");
   var dialogoMotivo = document.getElementById("motivo");
   // servidor: la última ruta que mandó el servidor. cola: acciones tocadas que el servidor
@@ -619,6 +635,7 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
     progreso.hidden = !total;
     irProxima.hidden = !proxima || linkMuerto;
     irProxima.textContent = proxima ? "Ir a la próxima: " + nombre(proxima) : "";
+    pintarTramo(paradas);
     // Ruta terminada: nada abierto y al menos una parada.
     fin.textContent = "";
     fin.hidden = !total || hechas.length !== total;
@@ -653,6 +670,72 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
     pintarProgreso(paradas);
     pintarEstado();
     if (irALlegando && llegando) llegando.scrollIntoView({block: "center"});
+  }
+  // --- Próximas paradas en Google Maps (RF-21 bis) -------------------------------------------
+  // Maps carga como mucho 9 paradas intermedias más el destino, en el orden en que van; sin
+  // origen, sale desde donde está el celular. Las paradas sin dirección no pueden ir.
+  // inicio-tramo-maps
+  var MAX_PARADAS_MAPS = __MAX_PARADAS_MAPS__;
+  var MAX_LARGO_URL_MAPS = __MAX_LARGO_URL_MAPS__;
+  function urlMaps(destinos) {
+    var url = "https://www.google.com/maps/dir/?api=1&destination=" +
+      encodeURIComponent(destinos[destinos.length - 1]);
+    if (destinos.length > 1) {
+      url += "&waypoints=" + encodeURIComponent(destinos.slice(0, -1).join("|"));
+    }
+    return url;
+  }
+  // Las próximas abiertas en el orden de la hoja, con la "Llegando" primero (RN-12 bis).
+  function tramoMaps(paradas) {
+    var abiertasYa = paradas.filter(function (p) { return p.puede_entregar; });
+    var primera = null;
+    abiertasYa.forEach(function (p) { if (!primera && p.estado === "LLEGANDO") primera = p; });
+    if (primera) {
+      abiertasYa = [primera].concat(abiertasYa.filter(function (p) { return p !== primera; }));
+    }
+    var van = [];
+    var hasta = 0;  // cuántas abiertas se miraron: las de después quedan para el próximo tramo
+    while (hasta < abiertasYa.length && van.length < MAX_PARADAS_MAPS) {
+      if (abiertasYa[hasta].maps_destino) van.push(abiertasYa[hasta]);
+      hasta++;
+    }
+    var url = null;
+    while (van.length) {  // una dirección de Maps muy larga no abre: se sacan las últimas
+      url = urlMaps(van.map(function (p) { return p.maps_destino; }));
+      if (url.length <= MAX_LARGO_URL_MAPS) break;
+      url = null;
+      hasta = abiertasYa.indexOf(van.pop());
+    }
+    var miradas = abiertasYa.slice(0, hasta);
+    return {
+      paradas: van,
+      url: url,
+      sinDireccion: miradas.filter(function (p) { return !p.maps_destino; }),
+      quedan: abiertasYa.length - hasta
+    };
+  }
+  // fin-tramo-maps
+  function pintarTramo(paradas) {
+    var t = tramoMaps(paradas);
+    var notas = [];
+    if (t.sinDireccion.length) {
+      notas.push("Sin dirección, no van en Maps: " +
+        t.sinDireccion.map(nombre).join(", ") + ".");
+    }
+    mapsTramo.textContent = "";
+    mapsTramo.hidden = t.paradas.length < 2 || linkMuerto;  // una sola: "Cómo llegar"
+    if (!mapsTramo.hidden) {
+      mapsTramo.href = t.url;
+      mapsTramo.appendChild(document.createTextNode(
+        "Abrir en Maps las próximas " + t.paradas.length + " paradas"));
+      mapsTramo.appendChild(el("small", "", "Paradas " +
+        t.paradas.map(function (p) { return p.orden; }).join(", ")));
+      if (t.quedan) {
+        notas.push("Cuando las termines, tocalo de nuevo y carga las siguientes.");
+      }
+    }
+    mapsNota.textContent = notas.join(" ");
+    mapsNota.hidden = !notas.length || linkMuerto;
   }
   irProxima.addEventListener("click", function () {
     if (!proxima) return;
@@ -855,6 +938,8 @@ aria-describedby="motivo-falta">Confirmar: no entregado</button>
     fin.hidden = true;
     progreso.hidden = true;
     irProxima.hidden = true;
+    mapsTramo.hidden = true;
+    mapsNota.hidden = true;
     escritura = escritura.then(function () { return escribir(null); }).catch(function () {});
   }
 
@@ -1078,5 +1163,8 @@ self.addEventListener("fetch", function (evento) {
   );
 });
 """
+PAGINA = PAGINA.replace("__MAX_PARADAS_MAPS__", str(MAX_PARADAS_MAPS)).replace(
+    "__MAX_LARGO_URL_MAPS__", str(MAX_LARGO_URL_MAPS)
+)
 VERSION_PAGINA = hashlib.sha256((PAGINA + SERVICE_WORKER).encode()).hexdigest()[:12]
 SERVICE_WORKER = SERVICE_WORKER.replace("__VERSION__", VERSION_PAGINA)

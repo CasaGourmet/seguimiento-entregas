@@ -1,11 +1,13 @@
 """HU-08: lo que el celular del repartidor ve de su ruta, contra Postgres real."""
 
+import json
 import re
 import shutil
 import subprocess
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -100,6 +102,7 @@ def test_cada_parada_trae_lo_que_el_repartidor_necesita(cliente: TestClient, tok
     assert tres["comentario"] == "Dejar con el portero\nllamar antes"  # completo, tal cual
     assert tres["maps_url"].startswith("https://www.google.com/maps/dir/?api=1&destination=")
     assert "Calle%20Tres%203%2C%20Pilar%2C%20Buenos%20Aires%2C%20Argentina" in tres["maps_url"]
+    assert tres["maps_destino"] == "Calle Tres 3, Pilar, Buenos Aires, Argentina"
     assert tres["estado"] == "EN_CAMINO"
     assert tres["estado_texto"] == "En camino"
 
@@ -363,3 +366,97 @@ def test_el_javascript_de_la_pantalla_no_tiene_errores_de_sintaxis(
             ["node", "--check", str(archivo)], capture_output=True, text=True, check=False
         )
         assert resultado.returncode == 0, resultado.stderr
+
+
+def test_la_pantalla_ofrece_abrir_las_proximas_paradas_en_maps(
+    cliente: TestClient, token: str
+) -> None:
+    html = cliente.get(f"/r/{token}").text
+    assert 'id="maps-tramo"' in html and '"Abrir en Maps las próximas "' in html
+    assert "var MAX_PARADAS_MAPS = 10;" in html and "var MAX_LARGO_URL_MAPS = 2048;" in html
+    assert "__MAX_" not in html
+    assert '"Sin dirección, no van en Maps: "' in html
+    assert '"Cuando las termines, tocalo de nuevo y carga las siguientes."' in html
+
+
+def _parada_js(orden: int, **campos: object) -> dict[str, object]:
+    p: dict[str, object] = {
+        "id": orden, "orden": orden, "cliente": f"Cliente Ficticio {orden}",
+        "estado": "EN_CAMINO", "puede_entregar": True,
+        "maps_destino": f"Calle Inventada {orden}, Localidad Ficticia, Buenos Aires, Argentina",
+    }  # fmt: skip
+    p.update(campos)
+    return p
+
+
+def _tramo(html: str, paradas: list[dict[str, object]], tmp_path: Path) -> dict[str, object]:
+    """Corre en Node la parte de la pantalla que elige las paradas del tramo."""
+    inicio = html.index("  // inicio-tramo-maps")
+    fin = html.index("  // fin-tramo-maps")
+    codigo = (
+        html[inicio:fin]
+        + f"var t = tramoMaps({json.dumps(paradas)});\n"
+        + "console.log(JSON.stringify({ordenes: t.paradas.map(function (p) { return p.orden; }),"
+        + " url: t.url, sin: t.sinDireccion.map(function (p) { return p.orden; }),"
+        + " quedan: t.quedan}));\n"
+    )
+    archivo = tmp_path / "tramo.js"
+    archivo.write_text(codigo, encoding="utf-8")
+    r = subprocess.run(["node", str(archivo)], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+hay_node = pytest.mark.skipif(shutil.which("node") is None, reason="falta Node")
+
+
+@hay_node
+def test_el_tramo_lleva_10_abiertas_en_orden_y_despues_las_siguientes(
+    cliente: TestClient, token: str, tmp_path: Path
+) -> None:
+    html = cliente.get(f"/r/{token}").text
+    paradas = [_parada_js(0, estado="ENTREGADA", puede_entregar=False)]
+    paradas += [_parada_js(n) for n in range(1, 26)]
+    t = _tramo(html, paradas, tmp_path)
+    assert t["ordenes"] == list(range(1, 11))
+    assert t["quedan"] == 15
+    consulta = parse_qs(urlsplit(t["url"]).query)
+    assert t["url"].startswith("https://www.google.com/maps/dir/?api=1&destination=")
+    assert "origin" not in consulta  # sale desde donde está el celular
+    assert consulta["destination"] == [paradas[10]["maps_destino"]]
+    assert consulta["waypoints"][0].split("|") == [p["maps_destino"] for p in paradas[1:10]]
+    # Entregadas las primeras 10, el mismo botón arma las 10 siguientes.
+    for p in paradas[1:11]:
+        p.update(estado="ENTREGADA", puede_entregar=False)
+    assert _tramo(html, paradas, tmp_path)["ordenes"] == list(range(11, 21))
+
+
+@hay_node
+def test_el_tramo_pone_primero_la_llegando_y_saltea_las_sin_direccion(
+    cliente: TestClient, token: str, tmp_path: Path
+) -> None:
+    html = cliente.get(f"/r/{token}").text
+    paradas = [_parada_js(n) for n in range(1, 13)]
+    paradas[6]["estado"] = "LLEGANDO"  # "Voy a esta" en la 7
+    paradas[2]["maps_destino"] = None  # la 3 no tiene dirección
+    paradas[4].update(estado="NO_ENTREGADA", puede_entregar=False)
+    t = _tramo(html, paradas, tmp_path)
+    assert t["ordenes"] == [7, 1, 2, 4, 6, 8, 9, 10, 11, 12]
+    assert t["sin"] == [3]
+    assert t["quedan"] == 0
+    # Con una sola abierta, la URL no lleva paradas intermedias.
+    sola = _tramo(html, [_parada_js(1)], tmp_path)
+    assert "waypoints" not in sola["url"]
+
+
+@hay_node
+def test_el_tramo_recorta_si_la_direccion_de_maps_queda_demasiado_larga(
+    cliente: TestClient, token: str, tmp_path: Path
+) -> None:
+    html = cliente.get(f"/r/{token}").text
+    largo = "Calle Inventada Con Un Nombre Muy Largo Para La Prueba " * 4
+    paradas = [_parada_js(n, maps_destino=f"{largo}{n}, Buenos Aires") for n in range(1, 11)]
+    t = _tramo(html, paradas, tmp_path)
+    assert len(t["url"]) <= 2048
+    assert 2 <= len(t["ordenes"]) < 10
+    assert t["quedan"] == 10 - len(t["ordenes"])

@@ -37,6 +37,7 @@
 | 0.14 | 09/12/2026 | Sonido de avisos en el tablero (RF-11 bis): con la pestaña abierta, aunque esté atrás o minimizada, suena cuando cambia una parada o una ruta; varios cambios juntos dan un solo sonido. El título de la pestaña cuenta los cambios sin ver. Opcional: cartel del navegador con el detalle. |
 | 0.15 | 09/12/2026 | Copiar el link y el mensaje de aviso desde el tablero (RF-24 bis, CU-07 FA-3): cuando el teléfono falta o está mal cargado, cada parada del tablero tiene "Copiar link" y "Copiar mensaje". El mensaje es el mismo texto que arma el botón de WhatsApp (RN-16, RN-22); copiarlo no marca el aviso como enviado. El link es el único de la parada (RN-22) y solo lo ve el panel, al apretar el botón: no viaja en el tablero ni en la URL de la petición (RNF-17). |
 | 0.16 | 10/12/2026 | Paradas sin comprobante (hoja real del 10/12): ya no se saltean. Se cargan igual con un código provisorio SCddmm-repartidor-orden y una advertencia; si les falta la fecha vale la del título, y la razón social, la dirección o una hora que no se entiende se completan o se omiten con advertencia en vez de error (RN-04, RN-06). Ya no es error que ninguna fila tenga comprobante. |
+| 0.17 | 10/12/2026 | Próximas paradas en Google Maps (RF-21 bis, pedido del repartidor): la vista del repartidor tiene "Abrir en Maps las próximas N paradas", que carga de una sola vez hasta 10 paradas abiertas (9 intermedias más el destino, el máximo de Google Maps) en el orden de la hoja, con la "Llegando" primero; sin origen, sale desde donde está el celular. Al tocarlo de nuevo trae las siguientes que quedan. Las paradas sin dirección no van y se nombran; registrar Entregado o No entregado sigue siendo en la vista. |
 
 ## 1. Introducción
 
@@ -676,6 +677,15 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
+  - **RF-21 bis — S — "Abrir en Maps las próximas N paradas"** arriba de la vista del repartidor: arma un solo link de Google Maps con hasta 10 paradas abiertas (9 intermedias y el destino; RN-12 bis: la "Llegando" primero, después las demás en el orden de la hoja), cada una como \<dirección\>, \<localidad\>, Buenos Aires, Argentina (RF-21). No lleva origen: Maps sale desde donde está el celular. Las paradas sin dirección se saltean y la pantalla las nombra. Si el link superara los 2.048 caracteres, se sacan las últimas. Se arma en el celular con lo que muestra la vista (incluidas las acciones pendientes de enviar), así que al volver a tocarlo trae las siguientes. Con menos de 2 paradas con dirección no se muestra (queda "Cómo llegar"). Maps no marca nada en el sistema: Entregado y No entregado se siguen registrando en la vista.
+
+<!-- end list -->
+
+  - CA: con 25 paradas abiertas, el botón carga en Maps las paradas 1 a 10 en ese orden; entregadas esas, el mismo botón carga las 11 a 20.
+  - Límite: en la app de Google Maps y en la web de escritorio entran 9 paradas intermedias; en el navegador del celular, solo 3 (si el celular no abre la app, Maps puede recortar o ignorar paradas). Ver §14.3.
+
+<!-- end list -->
+
   - **RF-22 — M — Conflictos de sincronización** según CU-17 FA-1.
 
 <!-- end list -->
@@ -939,6 +949,7 @@ Las reglas de lectura son RN-01 a RN-06. Desde la v0.4 se aceptan también las v
 ### 14.3 Google Maps (salida)
 
   - https://www.google.com/maps/dir/?api=1\&destination=\<dirección codificada\>.
+  - Próximas paradas (RF-21 bis): https://www.google.com/maps/dir/?api=1\&destination=\<última\>\&waypoints=\<parada 1\>|…|\<parada 9\>, todo codificado. Máximo según la documentación de Maps URLs: 9 intermedias en la app y en la web de escritorio, 3 en navegadores de celular; 2.048 caracteres por link.
 
 ### 14.4 Bondarea
 

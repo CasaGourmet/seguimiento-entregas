@@ -1,4 +1,4 @@
-"""HU-08: textos y enlaces de la vista del repartidor (SRS RF-16, RF-21)."""
+"""HU-08: textos y enlaces de la vista del repartidor (SRS RF-16, RF-21, RF-21 bis)."""
 
 from urllib.parse import parse_qs, urlsplit
 
@@ -6,7 +6,10 @@ import pytest
 
 from seguimiento.dominio.entidades import EstadoParada, FormaPago
 from seguimiento.dominio.vista_repartidor import (
+    MAX_LARGO_URL_MAPS,
+    MAX_PARADAS_MAPS,
     cobrar_efectivo,
+    destino_maps,
     puede_entregar,
     url_maps,
     url_telefono,
@@ -103,3 +106,19 @@ def test_maps_no_repite_la_localidad_que_ya_esta_en_la_direccion() -> None:
     assert _destino(url_maps("Calle Inventada 10 - Martínez", "Martínez")) == (
         "Calle Inventada 10 - Martínez, Buenos Aires, Argentina"
     )
+
+
+def test_el_destino_para_maps_es_el_mismo_que_usa_como_llegar() -> None:
+    assert (
+        destino_maps("Calle Falsa 123", "Olivos")
+        == "Calle Falsa 123, Olivos, Buenos Aires, Argentina"
+    )
+    assert _destino(url_maps("Calle Falsa 123", "Olivos")) == destino_maps(
+        "Calle Falsa 123", "Olivos"
+    )
+    assert destino_maps(" ", "Olivos") is None
+
+
+def test_limites_de_google_maps_9_intermedias_mas_destino_y_2048_caracteres() -> None:
+    assert MAX_PARADAS_MAPS == 10
+    assert MAX_LARGO_URL_MAPS == 2048

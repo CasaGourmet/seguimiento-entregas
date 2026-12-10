@@ -419,7 +419,7 @@ def test_una_solapa_con_encabezado_pero_sin_titulo_sigue_siendo_un_error() -> No
     assert "no se encontró el título" in errores_de(lectura)[0]
 
 
-def test_una_parada_sin_comprobante_no_se_carga_y_se_avisa() -> None:
+def test_una_parada_sin_comprobante_se_carga_igual_y_se_avisa() -> None:
     s = solapa(paradas=0, titulo=TITULO.replace("2 entregas", "3 entregas"))
     s.filas.extend(
         [
@@ -431,19 +431,29 @@ def test_una_parada_sin_comprobante_no_se_carga_y_se_avisa() -> None:
     lectura = leer_hoja_de_ruta([s])
     assert lectura.importable
     ruta = lectura.rutas[0]
-    assert [p.orden for p in ruta.paradas] == [2]
-    assert [(a.fila, a.motivo) for a in ruta.advertencias] == [
-        (5, "sin comprobante: no se carga, ese cliente no recibe aviso"),
-        (7, "sin comprobante: no se carga, ese cliente no recibe aviso"),
-    ]  # 3 filas = 3 entregas del título: no avisa diferencia
+    assert [p.orden for p in ruta.paradas] == [1, 2, 3]
+    provisorios = [p.comprobante for p in ruta.paradas if p.comprobante.startswith("SC")]
+    assert len(provisorios) == 2 and len(set(provisorios)) == 2
+    assert all(len(c) <= 30 for c in provisorios)
+    assert ruta.paradas[0].forma_pago.value == "EFECTIVO"
+    assert [a.fila for a in ruta.advertencias] == [5, 7]
+    assert all("sin comprobante" in a.motivo for a in ruta.advertencias)
 
 
-def test_si_ninguna_parada_tiene_comprobante_es_un_error() -> None:
+def test_si_ninguna_parada_tiene_comprobante_se_cargan_todas_con_aviso() -> None:
     s = solapa(paradas=0)
     s.filas.append(parada(1, comentario="IR A PAGAR"))
-    assert errores_de(leer_hoja_de_ruta([s])) == [
-        "Solapa 'Hoja 1': ninguna parada tiene comprobante (RN-04)"
-    ]
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable
+    assert [p.orden for p in lectura.rutas[0].paradas] == [1]
+    assert any("sin comprobante" in a.motivo for a in lectura.rutas[0].advertencias)
+
+
+def test_la_fila_sin_comprobante_sin_comentario_tambien_se_carga() -> None:
+    s = solapa(paradas=0, titulo=TITULO.replace("2 entregas", "1 entregas"))
+    s.filas.append(parada(1, comentario=""))
+    lectura = leer_hoja_de_ruta([s])
+    assert lectura.importable and len(lectura.rutas[0].paradas) == 1
 
 
 def test_el_orden_0_es_un_viaje_previo_y_se_acepta() -> None:

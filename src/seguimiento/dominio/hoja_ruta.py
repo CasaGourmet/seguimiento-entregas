@@ -7,7 +7,8 @@ lector es tolerante donde ya se vieron variantes (HU-02b, hojas reales del 19 al
     termina ...) - N entregas". La hora de salida y "N entregas" son opcionales.
   * Columna "Dirección" en lugar de "Dirección para entrega".
   * Solapas que no son rutas (por ejemplo "Pedidos Bondarea") se ignoran y se avisa.
-  * Paradas sin comprobante (un trámite, un retiro) no se cargan y se avisa.
+  * Paradas sin comprobante (un trámite, un retiro): se cargan igual con un código provisorio
+    (SCddmm-repartidor-orden) y se avisa; nunca frenan la importación (10/12/2026).
   * Columna "Hora" en lugar de "Hora aprox." (hoja real del 09/12/2026).
   * Fecha "dd/mm" sin año (hoja real del 09/12/2026): el año se toma de las otras filas que lo
     traen; si ninguna lo trae, del día de la importación (el año que deja la ruta más cerca de
@@ -26,7 +27,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from typing import Any
 
-from seguimiento.dominio.comentario import ComentarioInvalido, interpretar_comentario
+from seguimiento.dominio.comentario import (
+    ComentarioInterpretado,
+    ComentarioInvalido,
+    detectar_forma_pago,
+    es_reprogramado,
+    interpretar_comentario,
+)
 from seguimiento.dominio.entidades import FormaPago, normalizar_repartidor
 from seguimiento.dominio.telefono import normalizar_telefono
 from seguimiento.dominio.texto import normalizar
@@ -271,6 +278,12 @@ class Titulo:
     entregas: int | None
 
 
+def comprobante_provisorio(titulo: Titulo, orden: int) -> str:
+    """Código para una parada sin comprobante: SC + ddmm + repartidor + orden (≤ 30 letras)."""
+    repartidor = re.sub(r"[^a-z0-9]", "", normalizar_repartidor(titulo.repartidor).casefold())
+    return f"SC{titulo.dia:02d}{titulo.mes:02d}-{repartidor[:12] or 'ruta'}-{orden}"
+
+
 def _es_titulo(texto: str) -> bool:
     return _INICIO_TITULO.match(texto) is not None
 
@@ -504,21 +517,36 @@ def _leer_solapa(
 
         comentario_crudo = _celda(fila, col["Comentario"])
         comentario = "" if comentario_crudo is None else str(comentario_crudo).strip()
+        provisorio = False
         try:
             interpretado = interpretar_comentario(comentario)
         except ComentarioInvalido:
-            # RN-04: un trámite ("ir a pagar"), un retiro o una entrega sin factura. No es un
-            # pedido que se pueda seguir: no se carga y se avisa.
-            advertencias.append(
-                Advertencia(numero, "sin comprobante: no se carga, ese cliente no recibe aviso")
+            provisorio = True
+            # Un trámite ("ir a pagar"), un retiro o una entrega sin factura en el comentario: se
+            # carga igual, con un código propio (SC = sin comprobante), y se avisa (RN-04).
+            interpretado = ComentarioInterpretado(
+                comprobante=comprobante_provisorio(titulo, orden),
+                forma_pago=detectar_forma_pago(comentario),
+                reprogramado=es_reprogramado(comentario),
+                texto=comentario,
             )
-            continue
+            advertencias.append(
+                Advertencia(
+                    numero,
+                    f"sin comprobante en el comentario: se cargó igual con el código "
+                    f"{interpretado.comprobante}; revisá la fila",
+                )
+            )
 
         crudo_fecha = _celda(fila, col["Fecha"])
         fecha = _fecha_de_celda(crudo_fecha)
         dia_y_mes = None if fecha is not None else _dia_y_mes_de_celda(crudo_fecha)
         fecha_valida = fecha is not None or dia_y_mes is not None
-        if dia_y_mes is not None:
+        if provisorio and _texto(crudo_fecha) == "":
+            # Un trámite suele venir sin fecha: vale la del título.
+            fecha_valida = True
+            sin_anio = True
+        elif dia_y_mes is not None:
             if dia_y_mes != (titulo.dia, titulo.mes):
                 error("la fecha no coincide con el título (RN-04)")
             sin_anio = True
@@ -537,15 +565,26 @@ def _leer_solapa(
             advertencias.append(Advertencia(numero, "sin hora aproximada"))
         else:
             hora = _hora_de_celda(crudo_hora)
-            if hora is None:
+            if hora is None and provisorio:
+                advertencias.append(Advertencia(numero, "la hora aproximada no se entiende"))
+            elif hora is None:
                 error("la hora aproximada no tiene formato H:MM (RN-04)")
 
         cliente = _texto(_celda(fila, col["Razón social"]))
-        if not cliente:
-            error("falta la razón social (RN-04)")
         direccion = _texto(_celda(fila, col["Dirección para entrega"]))
-        if not direccion:
-            error("falta la dirección para entrega (RN-04)")
+        if provisorio:
+            # Sin comprobante se carga todo lo que haya: lo que falta se completa y se avisa.
+            if not cliente:
+                cliente = "(sin razón social)"
+                advertencias.append(Advertencia(numero, "falta la razón social"))
+            if not direccion:
+                direccion = "(sin dirección)"
+                advertencias.append(Advertencia(numero, "falta la dirección para entrega"))
+        else:
+            if not cliente:
+                error("falta la razón social (RN-04)")
+            if not direccion:
+                error("falta la dirección para entrega (RN-04)")
 
         previo = vistos.get(interpretado.comprobante)
         if previo is not None:

@@ -331,14 +331,11 @@ def test_formato_real_se_importa_con_avisos(cliente: TestClient, engine: Engine)
         "10:45",
         "Depósito Uno",
     )
-    assert [p["orden"] for p in ruta["paradas"]] == [0, 1]
-    assert {
-        "fila": 7,
-        "motivo": "sin comprobante: no se carga, ese cliente no recibe aviso",
-    } in ruta["advertencias"]
+    assert [p["orden"] for p in ruta["paradas"]] == [0, 1, 2]  # el trámite se carga igual
+    assert any(w["fila"] == 7 and "sin comprobante" in w["motivo"] for w in ruta["advertencias"])
     r = cliente.post(IMPORTAR, files=files, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 201
-    assert cuentas(engine) == [1, 1, 2, 2, 2]
+    assert cuentas(engine) == [1, 1, 3, 3, 3]
 
 
 def _excel_del_09_12() -> bytes:

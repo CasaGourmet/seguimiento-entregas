@@ -8,6 +8,7 @@ from urllib.parse import quote, urlencode
 
 from seguimiento.dominio.entidades import EstadoParada, FormaPago
 from seguimiento.dominio.telefono import normalizar_telefono
+from seguimiento.dominio.texto import normalizar
 
 _NO_DIGITO = re.compile(r"\D")
 _MIN_DIGITOS_LLAMABLES = 6
@@ -21,17 +22,54 @@ MAX_PARADAS_MAPS = 10
 MAX_LARGO_URL_MAPS = 2048
 
 
-def destino_maps(direccion: str | None, localidad: str | None) -> str | None:
-    """`<dirección>, <localidad>, Buenos Aires, Argentina`, como lo busca Google Maps.
+# Lo que identifica la unidad dentro del edificio o del barrio ("piso 3", "Dpto. 8", "9° A",
+# "UF 191"). Al repartidor le sirve, pero a Google Maps lo confunde: en la hoja real del
+# 11/12/2026 una dirección de CABA con "9° A" terminó en una calle de nombre parecido en
+# Hurlingham, y con "piso 3" o "12° A o B" Maps no encontró la dirección. Va solo en el destino
+# de Maps; la vista sigue mostrando la dirección completa.
+_UNIDAD = r"(?:(?:piso|pb|dpto|depto|dto|departamento|uf|lote)\b\.?|p\.|u\.f\.|\d+\s*[°º])"
+_SEGMENTO_UNIDAD = re.compile(rf"^{_UNIDAD}", re.IGNORECASE)
+_UNIDAD_AL_FINAL = re.compile(rf"\s+{_UNIDAD}.*$", re.IGNORECASE)
+# "CABA, Buenos Aires" hace que Maps busque también en la provincia; así no hay dudas.
+_CABA = {"caba", "c.a.b.a.", "capital", "capital federal", "ciudad autonoma de buenos aires"}
+_CIUDAD = "Ciudad Autónoma de Buenos Aires"
 
+
+def _sin_unidad(calle: str) -> str:
+    """Saca piso, departamento, UF y similares: los segmentos entre comas que empiezan con eso
+    y lo que venga a partir de eso dentro de un segmento ("Bº Altos del Sol UF 191")."""
+    segmentos = [s.strip() for s in calle.split(",")]
+    quedan = [segmentos[0]]
+    for segmento in segmentos[1:]:
+        if segmento and not _SEGMENTO_UNIDAD.match(segmento):
+            quedan.append(segmento)
+    quedan = [_UNIDAD_AL_FINAL.sub("", s).strip() or s for s in quedan]
+    return ", ".join(s for s in quedan if s)
+
+
+def _es_caba(lugar: str) -> bool:
+    return normalizar(lugar) in _CABA
+
+
+def destino_maps(direccion: str | None, localidad: str | None) -> str | None:
+    """`<calle y número>, <localidad>, Buenos Aires, Argentina`, como lo busca Google Maps.
+
+    La localidad que viene después de " - " en la dirección no se repite, el piso y el
+    departamento no van, y CABA se escribe "Ciudad Autónoma de Buenos Aires, Argentina".
     Sin dirección no hay a dónde ir: devuelve None. Sin localidad usa solo la dirección.
     """
-    calle = (direccion or "").strip()
+    calle = " ".join((direccion or "").split())
     if not calle:
         return None
     lugar = (localidad or "").strip()
-    if lugar and calle.casefold().endswith(lugar.casefold()):
-        lugar = ""  # "Calle 1, Pilar" ya la trae: no repetirla
+    if " - " in calle:
+        calle, al_final = (parte.strip() for parte in calle.rsplit(" - ", 1))
+        lugar = lugar or al_final
+    elif lugar and calle.casefold().endswith(lugar.casefold()):
+        calle = calle[: -len(lugar)].rstrip(" ,")  # "Calle 1, Pilar" ya la trae
+    calle = _sin_unidad(calle) or calle
+    if lugar and _es_caba(lugar):
+        return ", ".join([calle, _CIUDAD, "Argentina"])
     partes = [calle, lugar, "Buenos Aires", "Argentina"]
     return ", ".join(p for p in partes if p)
 

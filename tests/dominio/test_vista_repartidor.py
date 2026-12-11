@@ -21,10 +21,10 @@ def _destino(url: str) -> str:
 
 
 def test_maps_navega_hacia_direccion_localidad_buenos_aires_argentina() -> None:
-    url = url_maps("Av. Corrientes 1234, piso 2", "Olivos")
+    url = url_maps("Av. Corrientes 1234", "Olivos")
     partes = urlsplit(url)
     assert (partes.scheme, partes.netloc, partes.path) == ("https", "www.google.com", "/maps/dir/")
-    assert _destino(url) == "Av. Corrientes 1234, piso 2, Olivos, Buenos Aires, Argentina"
+    assert _destino(url) == "Av. Corrientes 1234, Olivos, Buenos Aires, Argentina"
     assert parse_qs(partes.query)["api"] == ["1"]
 
 
@@ -104,7 +104,7 @@ def test_maps_no_repite_la_localidad_que_ya_esta_en_la_direccion() -> None:
         "Calle Inventada 10, Don Inventado, Buenos Aires, Argentina"
     )
     assert _destino(url_maps("Calle Inventada 10 - Martínez", "Martínez")) == (
-        "Calle Inventada 10 - Martínez, Buenos Aires, Argentina"
+        "Calle Inventada 10, Martínez, Buenos Aires, Argentina"
     )
 
 
@@ -122,3 +122,51 @@ def test_el_destino_para_maps_es_el_mismo_que_usa_como_llegar() -> None:
 def test_limites_de_google_maps_9_intermedias_mas_destino_y_2048_caracteres() -> None:
     assert MAX_PARADAS_MAPS == 10
     assert MAX_LARGO_URL_MAPS == 2048
+
+
+@pytest.mark.parametrize(
+    ("direccion", "localidad", "esperado"),
+    [
+        # Hoja real del 11/12/2026 (calle cambiada): con el "9° A" Maps eligió otra calle.
+        ("Calle Inventada 5245, 9° A - CABA", "CABA", "Calle Inventada 5245"),
+        ("Calle Inventada 1713, piso 3 - CABA", "CABA", "Calle Inventada 1713"),
+        ("Calle Inventada 648, 12° A o B - CABA", "CABA", "Calle Inventada 648"),
+        ("Calle Inventada 1740, Dpto. 8 - CABA", "CABA", "Calle Inventada 1740"),
+        ("Calle Inventada 2370 8º D - CABA", "CABA", "Calle Inventada 2370"),
+        ("Calle Inventada 10, depto 4B", None, "Calle Inventada 10"),
+        ("Calle Inventada 10, PB", None, "Calle Inventada 10"),
+        ("Calle Inventada 10, Lote 12", None, "Calle Inventada 10"),
+    ],
+)
+def test_maps_no_lleva_piso_ni_departamento(
+    direccion: str, localidad: str | None, esperado: str
+) -> None:
+    destino = destino_maps(direccion, localidad)
+    assert destino is not None
+    assert destino.split(", ")[0] == esperado
+
+
+def test_maps_conserva_barrio_y_lugar_pero_no_la_unidad_funcional() -> None:
+    assert destino_maps("Calle Inventada 4901, Bº Barrio Ficticio UF 191 - Pilar", "Pilar") == (
+        "Calle Inventada 4901, Bº Barrio Ficticio, Pilar, Buenos Aires, Argentina"
+    )
+    assert destino_maps("Calle Inventada 105, Al Lugar - Olivos", "Olivos") == (
+        "Calle Inventada 105, Al Lugar, Olivos, Buenos Aires, Argentina"
+    )
+    assert destino_maps("Calle Inventada 3100 (Local Ficticio) - CABA", "CABA") == (
+        "Calle Inventada 3100 (Local Ficticio), Ciudad Autónoma de Buenos Aires, Argentina"
+    )
+
+
+def test_maps_no_corta_calles_que_empiezan_como_una_unidad() -> None:
+    assert destino_maps("Ufano 12", "Olivos") == "Ufano 12, Olivos, Buenos Aires, Argentina"
+    assert destino_maps("Pisco 30", None) == "Pisco 30, Buenos Aires, Argentina"
+
+
+@pytest.mark.parametrize(
+    "caba", ["CABA", "C.A.B.A.", "Capital Federal", "capital", "Ciudad Autónoma de Buenos Aires"]
+)
+def test_maps_escribe_caba_como_ciudad_autonoma_sin_provincia(caba: str) -> None:
+    assert destino_maps("Calle Falsa 123", caba) == (
+        "Calle Falsa 123, Ciudad Autónoma de Buenos Aires, Argentina"
+    )

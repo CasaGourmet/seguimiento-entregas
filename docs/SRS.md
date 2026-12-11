@@ -38,6 +38,7 @@
 | 0.15 | 09/12/2026 | Copiar el link y el mensaje de aviso desde el tablero (RF-24 bis, CU-07 FA-3): cuando el teléfono falta o está mal cargado, cada parada del tablero tiene "Copiar link" y "Copiar mensaje". El mensaje es el mismo texto que arma el botón de WhatsApp (RN-16, RN-22); copiarlo no marca el aviso como enviado. El link es el único de la parada (RN-22) y solo lo ve el panel, al apretar el botón: no viaja en el tablero ni en la URL de la petición (RNF-17). |
 | 0.16 | 10/12/2026 | Paradas sin comprobante (hoja real del 10/12): ya no se saltean. Se cargan igual con un código provisorio SCddmm-repartidor-orden y una advertencia; si les falta la fecha vale la del título, y la razón social, la dirección o una hora que no se entiende se completan o se omiten con advertencia en vez de error (RN-04, RN-06). Ya no es error que ninguna fila tenga comprobante. |
 | 0.17 | 10/12/2026 | Próximas paradas en Google Maps (RF-21 bis, pedido del repartidor): la vista del repartidor tiene "Abrir en Maps las próximas N paradas", que carga de una sola vez hasta 10 paradas abiertas (9 intermedias más el destino, el máximo de Google Maps) en el orden de la hoja, con la "Llegando" primero; sin origen, sale desde donde está el celular. Al tocarlo de nuevo trae las siguientes que quedan. Las paradas sin dirección no van y se nombran; registrar Entregado o No entregado sigue siendo en la vista. |
+| 0.18 | 11/12/2026 | Destino de Google Maps (RF-21, hoja real del 11/12: "Cómo llegar" llevó a una calle de nombre parecido en Hurlingham): el destino va sin piso, departamento ni UF, sin repetir la localidad que trae la dirección, y CABA se escribe "Ciudad Autónoma de Buenos Aires, Argentina" (sin "Buenos Aires" de provincia). La vista sigue mostrando la dirección completa. |
 
 ## 1. Introducción
 
@@ -669,7 +670,7 @@ Formato: **ID — Prioridad — Requisito.** Debajo, el criterio de aceptación 
 
 <!-- end list -->
 
-  - **RF-21 — M — "Abrir en Maps"** abre Google Maps con la navegación hacia \<dirección\>, \<localidad\>, Buenos Aires, Argentina.
+  - **RF-21 — M — "Abrir en Maps"** abre Google Maps con la navegación hacia \<dirección\>, \<localidad\>, Buenos Aires, Argentina. En el destino la dirección va sin piso, departamento ni UF (confunden a Maps) y CABA se escribe Ciudad Autónoma de Buenos Aires, Argentina.
 
 <!-- end list -->
 

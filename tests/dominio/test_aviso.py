@@ -19,6 +19,7 @@ from seguimiento.dominio.aviso import (
 )
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
 from seguimiento.dominio.franja import calcular_franja
+from seguimiento.dominio.tipo_cliente import TipoCliente
 
 LINK = "https://seguimiento.ejemplo.test/s/TokenFicticio_123-abc"
 PIE_LOGISTICA = (
@@ -44,7 +45,9 @@ def test_nombre_sin_prefijo_particular(razon_social: str | None, esperado: str |
 
 
 def test_texto_aprobado_con_franja() -> None:
-    texto = texto_aviso("Juana Ficticia", calcular_franja(time(9, 55)), LINK)
+    texto = texto_aviso(
+        "Juana Ficticia", calcular_franja(time(9, 55)), LINK, tipo_cliente=TipoCliente.PARTICULAR
+    )
     assert texto == (
         "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió. "
         f"Llega hoy entre las 09:30 y las 11:30. Podés seguirlo acá: {LINK}{PIE_LOGISTICA}"
@@ -52,18 +55,18 @@ def test_texto_aprobado_con_franja() -> None:
 
 
 def test_texto_sin_hora_y_sin_nombre() -> None:
-    texto = texto_aviso(None, calcular_franja(None), LINK)
+    texto = texto_aviso(None, calcular_franja(None), LINK, tipo_cliente=None)
     assert texto.startswith("¡Hola! Tu pedido de Casa Gourmet ya salió")
     assert "Llega hoy durante el día." in texto
 
 
 def test_el_link_termina_antes_del_pie_sin_punto_pegado() -> None:
-    texto = texto_aviso("X", calcular_franja(None), LINK)
+    texto = texto_aviso("X", calcular_franja(None), LINK, tipo_cliente=None)
     assert texto.split("\n\n", 1)[0].endswith(LINK)
 
 
 def test_url_whatsapp_del_criterio_de_aceptacion() -> None:
-    texto = texto_aviso("Cliente", calcular_franja(time(9, 55)), LINK)
+    texto = texto_aviso("Cliente", calcular_franja(time(9, 55)), LINK, tipo_cliente=None)
     url = url_whatsapp("1100000000", texto)
     assert url is not None
     partes = urlsplit(url)
@@ -187,7 +190,9 @@ def test_cuando_se_entrega(fecha: date, texto: str) -> None:
 
 
 def test_texto_de_preparacion() -> None:
-    texto = texto_aviso_preparacion("Juana Ficticia", MANANA, HOY, LINK)
+    texto = texto_aviso_preparacion(
+        "Juana Ficticia", MANANA, HOY, LINK, tipo_cliente=TipoCliente.CONSUMIDOR_FINAL
+    )
     assert texto == (
         "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación y lo entregamos "
         f"mañana, viernes 04/12. Acá vas a ver cuándo sale y cuándo llega: {LINK}"
@@ -196,10 +201,30 @@ def test_texto_de_preparacion() -> None:
 
 
 def test_texto_de_preparacion_sin_nombre_ni_horario() -> None:
-    texto = texto_aviso_preparacion(None, HOY, HOY, LINK)
+    texto = texto_aviso_preparacion(None, HOY, HOY, LINK, tipo_cliente=None)
     assert texto.startswith("¡Hola! Tu pedido de Casa Gourmet está en preparación")
     assert "entre las" not in texto and "durante el día" not in texto
     assert texto.split("\n\n", 1)[0].endswith(LINK)
+
+
+@pytest.mark.parametrize(
+    ("tipo_cliente", "numero"),
+    [
+        (TipoCliente.PARTICULAR, "+54 11 6848-1167"),
+        (TipoCliente.CONSUMIDOR_FINAL, "+54 11 6848-1167"),
+        (TipoCliente.MAYORISTA, "+54 9 11 5610-2677"),
+        (TipoCliente.REVENDEDOR, "+54 9 11 5610-2677"),
+        (None, "+54 9 11 5610-2677"),
+    ],
+)
+def test_contacto_de_consultas_en_ambos_avisos(
+    tipo_cliente: TipoCliente | None, numero: str
+) -> None:
+    aviso = texto_aviso(None, calcular_franja(None), LINK, tipo_cliente=tipo_cliente)
+    preparacion = texto_aviso_preparacion(None, HOY, HOY, LINK, tipo_cliente=tipo_cliente)
+    esperado = f"Si tenés alguna consulta, comunicate al {numero}."
+    assert aviso.endswith(esperado)
+    assert preparacion.endswith(esperado)
 
 
 @pytest.mark.parametrize(

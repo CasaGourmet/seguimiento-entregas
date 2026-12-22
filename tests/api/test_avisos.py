@@ -18,6 +18,7 @@ from seguimiento.api.acceso import reloj
 from seguimiento.api.main import app
 from seguimiento.api.paradas import ahora
 from seguimiento.dominio.entidades import EstadoParada, MotivoNoEntrega, OrigenEvento, TipoLink
+from seguimiento.dominio.tipo_cliente import TipoCliente
 from seguimiento.infra.db import get_session
 from seguimiento.infra.modelos import LinkAcceso, Parada, Pedido, Ruta, Usuario
 from seguimiento.infra.servicio_acceso import crear_usuario
@@ -87,6 +88,7 @@ def crear_ruta(
             parada.hora_aprox = datos.get("hora")
             parada.localidad = "Ciudad Ficticia"
             parada.aviso_activo = datos.get("aviso", pedido.telefono is not None)
+            parada.tipo_cliente = datos.get("tipo_cliente")
             ids.append(parada.id)
         if salir:
             salir_ruta(s, ruta.id, OrigenEvento.PANEL, AHORA)
@@ -141,7 +143,14 @@ def test_con_la_hoja_de_26_paradas_hay_24_avisos_pendientes(
 def test_enviar_arma_el_link_de_whatsapp_y_lo_registra(cliente: TestClient, engine: Engine) -> None:
     (parada_id,) = crear_ruta(
         engine,
-        [{"telefono": "1100000000", "hora": hora(9, 55), "nombre": "Particular Juana Ficticia"}],
+        [
+            {
+                "telefono": "1100000000",
+                "hora": hora(9, 55),
+                "nombre": "Particular Juana Ficticia",
+                "tipo_cliente": TipoCliente.PARTICULAR,
+            }
+        ],
     )
     csrf = entrar(cliente)
     r = cliente.post(f"/api/panel/avisos/paradas/{parada_id}/enviar", headers=csrf)
@@ -265,7 +274,14 @@ def test_preparacion_el_dia_anterior_manda_el_link_sin_horario(
     """RN-22: con la hoja de mañana cargada, el aviso dice "en preparación" y lleva el link."""
     (parada_id,) = crear_ruta(
         engine,
-        [{"hora": hora(9, 55), "nombre": "Particular Juana Ficticia", "telefono": "1100000000"}],
+        [
+            {
+                "hora": hora(9, 55),
+                "nombre": "Particular Juana Ficticia",
+                "telefono": "1100000000",
+                "tipo_cliente": TipoCliente.CONSUMIDOR_FINAL,
+            }
+        ],
         salir=False,
         fecha=MANANA,
     )
@@ -481,7 +497,7 @@ def test_mensaje_para_copiar_sirve_sin_telefono_y_no_marca_el_aviso(
     assert datos["tiene_telefono"] is False
     assert datos["texto"].startswith("¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió")
     assert f"{BASE}/s/{token}\n\n" in datos["texto"]
-    assert datos["texto"].endswith("+54 11 6848-1167.")
+    assert datos["texto"].endswith("+54 9 11 5610-2677.")
     # Es el mismo texto que arma el botón de WhatsApp para una parada con teléfono.
     enviado = cliente.post(f"/api/panel/avisos/paradas/{con_tel}/enviar", headers=csrf).json()
     assert enviado["texto"].replace(_token(engine, con_tel), token) == datos["texto"]

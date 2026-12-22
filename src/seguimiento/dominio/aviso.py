@@ -19,12 +19,9 @@ from urllib.parse import quote
 from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
 from seguimiento.dominio.franja import Franja
 from seguimiento.dominio.telefono import telefono_whatsapp
+from seguimiento.dominio.tipo_cliente import GrupoAviso, TipoCliente, grupo_de
 
 _PREFIJO_PARTICULAR = "particular "
-_PIE_AVISO = (
-    "\n\n🤖 Aviso automático de Logística de Casa Gourmet. Por favor, no respondas a este chat."
-    "\n\nSi tenés alguna consulta, comunicate al +54 11 6848-1167."
-)
 ESTADOS_AVISABLES = frozenset({EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO})
 
 _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
@@ -78,7 +75,21 @@ def nombre_para_aviso(razon_social: str | None) -> str | None:
     return nombre or None
 
 
-def texto_aviso(nombre: str | None, franja: Franja, link: str) -> str:
+def _pie_aviso(tipo_cliente: TipoCliente | None) -> str:
+    numero = (
+        "+54 11 6848-1167"
+        if grupo_de(tipo_cliente) is GrupoAviso.AUTOMATICO
+        else "+54 9 11 5610-2677"
+    )
+    return (
+        "\n\n🤖 Aviso automático de Logística de Casa Gourmet. Por favor, no respondas a este chat."
+        f"\n\nSi tenés alguna consulta, comunicate al {numero}."
+    )
+
+
+def texto_aviso(
+    nombre: str | None, franja: Franja, link: str, *, tipo_cliente: TipoCliente | None
+) -> str:
     """Texto aprobado por Alejo el 19/11/2026 (RN-16).
 
     Sin nombre se saluda con "¡Hola!". El pie va en otro párrafo para que el enlace
@@ -87,11 +98,13 @@ def texto_aviso(nombre: str | None, franja: Franja, link: str) -> str:
     saludo = f"¡Hola {nombre}!" if nombre else "¡Hola!"
     return (
         f"{saludo} Tu pedido de Casa Gourmet ya salió. "
-        f"Llega hoy {franja.texto}. Podés seguirlo acá: {link}{_PIE_AVISO}"
+        f"Llega hoy {franja.texto}. Podés seguirlo acá: {link}{_pie_aviso(tipo_cliente)}"
     )
 
 
-def texto_aviso_preparacion(nombre: str | None, fecha_ruta: date, hoy: date, link: str) -> str:
+def texto_aviso_preparacion(
+    nombre: str | None, fecha_ruta: date, hoy: date, link: str, *, tipo_cliente: TipoCliente | None
+) -> str:
     """Aviso de "en preparación" (RN-22). Sin horario: se ve en el link cuando el pedido sale.
 
     Usa el mismo pie de Logística que el aviso de "salió".
@@ -100,7 +113,7 @@ def texto_aviso_preparacion(nombre: str | None, fecha_ruta: date, hoy: date, lin
     return (
         f"{saludo} Tu pedido de Casa Gourmet está en preparación y lo entregamos "
         f"{cuando_se_entrega(fecha_ruta, hoy)}. Acá vas a ver cuándo sale y cuándo llega: {link}"
-        f"{_PIE_AVISO}"
+        f"{_pie_aviso(tipo_cliente)}"
     )
 
 

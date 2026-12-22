@@ -145,9 +145,13 @@ def enviar_aviso(
     link = url_seguimiento(base_publica, link_de_seguimiento(sesion, parada.id, ahora).link.token)
     nombre = nombre_para_aviso(pedido.nombre)
     if tipo is TipoAviso.PREPARACION:
-        texto = texto_aviso_preparacion(nombre, ruta.fecha, hoy, link)
+        texto = texto_aviso_preparacion(
+            nombre, ruta.fecha, hoy, link, tipo_cliente=parada.tipo_cliente
+        )
     else:
-        texto = texto_aviso(nombre, calcular_franja(parada.hora_aprox), link)
+        texto = texto_aviso(
+            nombre, calcular_franja(parada.hora_aprox), link, tipo_cliente=parada.tipo_cliente
+        )
     wa = url_whatsapp(pedido.telefono, texto)
     assert wa is not None  # motivo_no_avisable ya controló el teléfono
     parada.aviso_enviado_en = ahora
@@ -176,9 +180,13 @@ def mensaje_de_parada(
     nombre = nombre_para_aviso(pedido.nombre)
     texto: str | None = None
     if tipo is TipoAviso.PREPARACION:
-        texto = texto_aviso_preparacion(nombre, ruta.fecha, hoy, link)
+        texto = texto_aviso_preparacion(
+            nombre, ruta.fecha, hoy, link, tipo_cliente=parada.tipo_cliente
+        )
     elif tipo is TipoAviso.SALIO:
-        texto = texto_aviso(nombre, calcular_franja(parada.hora_aprox), link)
+        texto = texto_aviso(
+            nombre, calcular_franja(parada.hora_aprox), link, tipo_cliente=parada.tipo_cliente
+        )
     return MensajeDeParada(
         url_seguimiento=link,
         texto=texto,

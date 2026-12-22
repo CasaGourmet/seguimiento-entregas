@@ -515,16 +515,70 @@ async function detalle(respuesta, porDefecto) {
   try { const d = await respuesta.json(); return d.detail || porDefecto; }
   catch (e) { return porDefecto; }
 }
+function solicitarWhatsApp(accion, url) {
+  const id = crypto.randomUUID();
+  return new Promise((resolver) => {
+    function terminar(estado) {
+      clearTimeout(limite);
+      window.removeEventListener('cg-whatsapp-respuesta', recibir);
+      resolver(estado);
+    }
+    function recibir(evento) {
+      if (typeof evento.detail !== 'string') return;
+      try {
+        const respuesta = JSON.parse(evento.detail);
+        if (respuesta?.id === id) terminar(respuesta.estado);
+      } catch { /* No es una respuesta de la extensión. */ }
+    }
+    const limite = setTimeout(() => terminar('error'), 8000);
+    window.addEventListener('cg-whatsapp-respuesta', recibir);
+    window.dispatchEvent(new CustomEvent('cg-whatsapp-solicitud', {
+      detail: JSON.stringify({id, accion, url}),
+    }));
+  });
+}
+function problemaWhatsApp(estado) {
+  if (estado === 'seleccionar') {
+    return 'Abrí WhatsApp Web con el número de Logística y pulsá el ícono de la extensión ahí.';
+  }
+  if (estado === 'ocupada') {
+    return 'Revisá la pestaña de Logística. Esperá que cargue y resolvé el borrador abierto.';
+  }
+  return 'No se pudo usar la pestaña de Logística. Revisá que la extensión esté activa.';
+}
+async function abrirEnLogistica(url, cliente) {
+  const estado = await solicitarWhatsApp('abrir', url);
+  if (estado === 'abierta') {
+    mostrarMensaje('ok', `Aviso de ${cliente} preparado: falta apretar Enviar en WhatsApp.`);
+    return;
+  }
+  const reintentar = boton('Reintentar en WhatsApp', '', async () => {
+    reintentar.disabled = true;
+    await abrirEnLogistica(url, cliente);
+  });
+  mostrarMensaje('error', `El aviso ya está preparado. ${problemaWhatsApp(estado)}`, reintentar);
+}
 async function enviarAviso(p) {
+  const clave = `aviso-${p.id}`;
+  if (enCurso.has(clave)) return;
+  // La extensión cancela este evento local para indicar que está disponible.
+  const evento = new Event('cg-whatsapp-disponible', {cancelable: true});
+  const usarExtension = !window.dispatchEvent(evento);
   // La pestaña se abre ya, dentro del clic: si se abre después de esperar al servidor, el
   // navegador la bloquea. Cuando llega el link de WhatsApp, se la manda ahí.
-  const ventana = window.open('', '_blank');
-  const clave = `aviso-${p.id}`;
+  const ventana = usarExtension ? null : window.open('', '_blank');
   const cliente = p.cliente || 'el cliente';
   enCurso.add(clave);
   limpiarMensaje();
   dibujar(ultimosDatos);
   try {
+    if (usarExtension) {
+      const estado = await solicitarWhatsApp('consultar');
+      if (estado !== 'lista') {
+        mostrarMensaje('error', problemaWhatsApp(estado));
+        return;
+      }
+    }
     const r = await fetch(`/api/panel/avisos/paradas/${p.id}/enviar`, {
       method: 'POST', headers: { 'X-CSRF-Token': csrf },
     });
@@ -538,7 +592,9 @@ async function enviarAviso(p) {
       return;
     }
     const d = await r.json();
-    if (ventana) {
+    if (usarExtension) {
+      await abrirEnLogistica(d.url_whatsapp, cliente);
+    } else if (ventana) {
       ventana.opener = null;
       ventana.location.href = d.url_whatsapp;
       mostrarMensaje('ok',

@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "WhatsApp de Logística · Casa Gourmet",
+  "version": "1.0.0",
+  "description": "Prepara los avisos del tablero de Casa Gourmet en tu pestaña de WhatsApp Web de Logística.",
+  "permissions": ["scripting", "storage"],
+  "host_permissions": ["https://web.whatsapp.com/*"],
+  "background": { "service_worker": "pestana.js" },
+  "action": { "default_title": "Seleccionar esta pestaña de WhatsApp como Logística" },
+  "content_scripts": [
+    {
+      "matches": ["https://disciplined-wisdom-production-38423fbb.up.railway.app/tablero*"],
+      "js": ["tablero.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

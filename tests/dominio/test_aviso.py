@@ -24,7 +24,7 @@ from seguimiento.dominio.tipo_cliente import TipoCliente
 LINK = "https://seguimiento.ejemplo.test/s/TokenFicticio_123-abc"
 PIE_LOGISTICA = (
     "\n\n🤖 Aviso automático de Logística de Casa Gourmet. Por favor, no respondas a este chat."
-    "\n\nSi tenés alguna consulta, comunicate al +54 11 6848-1167."
+    "\n\nSi tenés alguna consulta, comunicate al +54 9 11 5016-2191."
 )
 
 
@@ -210,8 +210,8 @@ def test_texto_de_preparacion_sin_nombre_ni_horario() -> None:
 @pytest.mark.parametrize(
     ("tipo_cliente", "numero"),
     [
-        (TipoCliente.PARTICULAR, "+54 11 6848-1167"),
-        (TipoCliente.CONSUMIDOR_FINAL, "+54 11 6848-1167"),
+        (TipoCliente.PARTICULAR, "+54 9 11 5016-2191"),
+        (TipoCliente.CONSUMIDOR_FINAL, "+54 9 11 5016-2191"),
         (TipoCliente.MAYORISTA, "+54 9 11 5610-2677"),
         (TipoCliente.REVENDEDOR, "+54 9 11 5610-2677"),
         (None, "+54 9 11 5610-2677"),

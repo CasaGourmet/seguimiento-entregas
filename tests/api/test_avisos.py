@@ -174,7 +174,7 @@ def test_enviar_arma_el_link_de_whatsapp_y_lo_registra(cliente: TestClient, engi
         assert link.tipo is TipoLink.SEGUIMIENTO
     assert f"{BASE}/s/{link.token}\n\n" in texto
     assert "Por favor, no respondas a este chat." in texto
-    assert texto.endswith("+54 11 6848-1167.")
+    assert texto.endswith("+54 9 11 5016-2191.")
     # El link de HU-14 funciona y muestra el pedido.
     assert cliente.get(f"/api/seguimiento/{link.token}").status_code == 200
 
@@ -298,7 +298,7 @@ def test_preparacion_el_dia_anterior_manda_el_link_sin_horario(
     assert "mañana, viernes 20/11. Acá vas a ver cuándo sale y cuándo llega:" in texto
     assert f"{BASE}/s/{token}\n\n" in texto
     assert "Por favor, no respondas a este chat." in texto
-    assert texto.endswith("+54 11 6848-1167.")
+    assert texto.endswith("+54 9 11 5016-2191.")
     assert parse_qs(urlsplit(datos["url_whatsapp"]).query)["text"] == [texto]
     assert pendientes(cliente, ruta_id) == []
 

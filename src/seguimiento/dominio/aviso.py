@@ -21,6 +21,10 @@ from seguimiento.dominio.franja import Franja
 from seguimiento.dominio.telefono import telefono_whatsapp
 
 _PREFIJO_PARTICULAR = "particular "
+_PIE_AVISO = (
+    "\n\n🤖 Aviso automático de Logística de Casa Gourmet. Por favor, no respondas a este chat."
+    "\n\nSi tenés alguna consulta, comunicate al +54 11 6848-1167."
+)
 ESTADOS_AVISABLES = frozenset({EstadoParada.EN_CAMINO, EstadoParada.LLEGANDO})
 
 _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
@@ -77,26 +81,26 @@ def nombre_para_aviso(razon_social: str | None) -> str | None:
 def texto_aviso(nombre: str | None, franja: Franja, link: str) -> str:
     """Texto aprobado por Alejo el 19/11/2026 (RN-16).
 
-    Sin nombre se saluda con "¡Hola!". Después del link no va punto: algunos teléfonos lo pegan
-    al link y el cliente abriría una dirección que no existe. Sin el emoji del camión de RN-16:
-    WhatsApp Desktop para Windows lo recibe roto ("�") cuando llega por wa.me (prueba del 30/11).
+    Sin nombre se saluda con "¡Hola!". El pie va en otro párrafo para que el enlace
+    de seguimiento se pueda abrir completo.
     """
     saludo = f"¡Hola {nombre}!" if nombre else "¡Hola!"
     return (
         f"{saludo} Tu pedido de Casa Gourmet ya salió. "
-        f"Llega hoy {franja.texto}. Podés seguirlo acá: {link}"
+        f"Llega hoy {franja.texto}. Podés seguirlo acá: {link}{_PIE_AVISO}"
     )
 
 
 def texto_aviso_preparacion(nombre: str | None, fecha_ruta: date, hoy: date, link: str) -> str:
     """Aviso de "en preparación" (RN-22). Sin horario: se ve en el link cuando el pedido sale.
 
-    Mismas reglas que el de "salió": saludo sin nombre, sin emoji y sin punto después del link.
+    Usa el mismo pie de Logística que el aviso de "salió".
     """
     saludo = f"¡Hola {nombre}!" if nombre else "¡Hola!"
     return (
         f"{saludo} Tu pedido de Casa Gourmet está en preparación y lo entregamos "
         f"{cuando_se_entrega(fecha_ruta, hoy)}. Acá vas a ver cuándo sale y cuándo llega: {link}"
+        f"{_PIE_AVISO}"
     )
 
 

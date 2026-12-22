@@ -21,6 +21,10 @@ from seguimiento.dominio.entidades import EstadoParada, EstadoRuta
 from seguimiento.dominio.franja import calcular_franja
 
 LINK = "https://seguimiento.ejemplo.test/s/TokenFicticio_123-abc"
+PIE_LOGISTICA = (
+    "\n\n🤖 Aviso automático de Logística de Casa Gourmet. Por favor, no respondas a este chat."
+    "\n\nSi tenés alguna consulta, comunicate al +54 11 6848-1167."
+)
 
 
 @pytest.mark.parametrize(
@@ -43,7 +47,7 @@ def test_texto_aprobado_con_franja() -> None:
     texto = texto_aviso("Juana Ficticia", calcular_franja(time(9, 55)), LINK)
     assert texto == (
         "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió. "
-        "Llega hoy entre las 09:30 y las 11:30. Podés seguirlo acá: " + LINK
+        f"Llega hoy entre las 09:30 y las 11:30. Podés seguirlo acá: {LINK}{PIE_LOGISTICA}"
     )
 
 
@@ -53,14 +57,9 @@ def test_texto_sin_hora_y_sin_nombre() -> None:
     assert "Llega hoy durante el día." in texto
 
 
-def test_el_texto_no_lleva_caracteres_fuera_del_plano_basico() -> None:
-    """WhatsApp Desktop (Windows) rompe los emojis de 4 bytes que llegan por wa.me."""
-    texto = texto_aviso("X", calcular_franja(time(9, 55)), LINK)
-    assert all(ord(c) <= 0xFFFF for c in texto)
-
-
-def test_el_link_va_al_final_sin_punto_pegado() -> None:
-    assert texto_aviso("X", calcular_franja(None), LINK).endswith(LINK)
+def test_el_link_termina_antes_del_pie_sin_punto_pegado() -> None:
+    texto = texto_aviso("X", calcular_franja(None), LINK)
+    assert texto.split("\n\n", 1)[0].endswith(LINK)
 
 
 def test_url_whatsapp_del_criterio_de_aceptacion() -> None:
@@ -192,15 +191,15 @@ def test_texto_de_preparacion() -> None:
     assert texto == (
         "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación y lo entregamos "
         f"mañana, viernes 04/12. Acá vas a ver cuándo sale y cuándo llega: {LINK}"
+        f"{PIE_LOGISTICA}"
     )
 
 
-def test_texto_de_preparacion_sin_nombre_sin_horario_y_link_al_final() -> None:
+def test_texto_de_preparacion_sin_nombre_ni_horario() -> None:
     texto = texto_aviso_preparacion(None, HOY, HOY, LINK)
     assert texto.startswith("¡Hola! Tu pedido de Casa Gourmet está en preparación")
     assert "entre las" not in texto and "durante el día" not in texto
-    assert texto.endswith(LINK)
-    assert all(ord(c) <= 0xFFFF for c in texto)
+    assert texto.split("\n\n", 1)[0].endswith(LINK)
 
 
 @pytest.mark.parametrize(

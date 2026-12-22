@@ -163,7 +163,9 @@ def test_enviar_arma_el_link_de_whatsapp_y_lo_registra(cliente: TestClient, engi
         assert parada is not None and parada.aviso_enviado_en == AHORA
         assert parada.aviso_enviado_por == usuario.id
         assert link.tipo is TipoLink.SEGUIMIENTO
-    assert texto.endswith(f"{BASE}/s/{link.token}")
+    assert f"{BASE}/s/{link.token}\n\n" in texto
+    assert "Por favor, no respondas a este chat." in texto
+    assert texto.endswith("+54 11 6848-1167.")
     # El link de HU-14 funciona y muestra el pedido.
     assert cliente.get(f"/api/seguimiento/{link.token}").status_code == 200
 
@@ -275,10 +277,13 @@ def test_preparacion_el_dia_anterior_manda_el_link_sin_horario(
     datos = r.json()
     token = _token(engine, parada_id)
     assert datos["tipo"] == "PREPARACION"
-    assert datos["texto"] == (
-        "¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación y lo entregamos "
-        f"mañana, viernes 20/11. Acá vas a ver cuándo sale y cuándo llega: {BASE}/s/{token}"
-    )
+    texto = datos["texto"]
+    assert texto.startswith("¡Hola Juana Ficticia! Tu pedido de Casa Gourmet está en preparación")
+    assert "mañana, viernes 20/11. Acá vas a ver cuándo sale y cuándo llega:" in texto
+    assert f"{BASE}/s/{token}\n\n" in texto
+    assert "Por favor, no respondas a este chat." in texto
+    assert texto.endswith("+54 11 6848-1167.")
+    assert parse_qs(urlsplit(datos["url_whatsapp"]).query)["text"] == [texto]
     assert pendientes(cliente, ruta_id) == []
 
     vista = cliente.get(f"/api/seguimiento/{token}").json()
@@ -366,7 +371,7 @@ def test_si_el_pedido_pasa_a_otro_dia_sigue_con_el_mismo_link(
     # manda el mismo link, que ahora muestra el día nuevo.
     assert pendientes(cliente, ruta_de(engine, nueva)) == [nueva]
     r = cliente.post(f"/api/panel/avisos/paradas/{nueva}/enviar", headers=csrf).json()
-    assert r["texto"].endswith(f"{BASE}/s/{token}")
+    assert f"{BASE}/s/{token}\n\n" in r["texto"]
     vista = cliente.get(f"/api/seguimiento/{token}").json()
     assert (vista["estado"], vista["fecha"]) == ("PROGRAMADA", "20/11/2026")
     with Session(engine) as s:
@@ -389,7 +394,7 @@ def test_un_pedido_entregado_no_cede_su_link(cliente: TestClient, engine: Engine
         s.get(Parada, nueva).aviso_activo = True  # type: ignore[union-attr]
         s.commit()
     r = cliente.post(f"/api/panel/avisos/paradas/{nueva}/enviar", headers=csrf).json()
-    assert not r["texto"].endswith(token)
+    assert f"{BASE}/s/{token}" not in r["texto"]
     assert cliente.get(f"/api/seguimiento/{token}").json()["estado"] == "ENTREGADA"
 
 
@@ -475,7 +480,8 @@ def test_mensaje_para_copiar_sirve_sin_telefono_y_no_marca_el_aviso(
     assert datos["tipo"] == "SALIO"
     assert datos["tiene_telefono"] is False
     assert datos["texto"].startswith("¡Hola Juana Ficticia! Tu pedido de Casa Gourmet ya salió")
-    assert datos["texto"].endswith(f"{BASE}/s/{token}")
+    assert f"{BASE}/s/{token}\n\n" in datos["texto"]
+    assert datos["texto"].endswith("+54 11 6848-1167.")
     # Es el mismo texto que arma el botón de WhatsApp para una parada con teléfono.
     enviado = cliente.post(f"/api/panel/avisos/paradas/{con_tel}/enviar", headers=csrf).json()
     assert enviado["texto"].replace(_token(engine, con_tel), token) == datos["texto"]

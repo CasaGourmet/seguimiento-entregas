@@ -77,7 +77,7 @@ def nombre_para_aviso(razon_social: str | None) -> str | None:
 
 def _pie_aviso(tipo_cliente: TipoCliente | None) -> str:
     numero = (
-        "+54 11 6848-1167"
+        "+54 9 11 5016-2191"
         if grupo_de(tipo_cliente) is GrupoAviso.AUTOMATICO
         else "+54 9 11 5610-2677"
     )

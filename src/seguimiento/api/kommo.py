@@ -21,7 +21,11 @@ from seguimiento.dominio.telefono import normalizar_telefono
 from seguimiento.infra.config import get_settings
 from seguimiento.infra.kommo import BASE_KOMMO, ErrorKommo, FilaKommo, Kommo, PedidoKommo, preparar
 from seguimiento.infra.modelos import Parada, Pedido, Ruta
-from seguimiento.infra.servicio_seguimiento import link_vigente_de_parada
+from seguimiento.infra.servicio_seguimiento import (
+    link_de_seguimiento,
+    link_vigente_de_parada,
+    parada_admite_seguimiento,
+)
 
 router = APIRouter(
     prefix="/api/panel/tablero/rutas/{ruta_id}/kommo",
@@ -41,9 +45,14 @@ class Confirmacion(BaseModel):
 
 
 def _pedidos(
-    sesion: Session, ruta_id: int, ahora: datetime, base_publica: str
+    sesion: Session,
+    ruta_id: int,
+    ahora: datetime,
+    base_publica: str,
+    *,
+    generar_faltantes: bool = False,
 ) -> list[PedidoKommo]:
-    ruta = sesion.get(Ruta, ruta_id)
+    ruta = sesion.get(Ruta, ruta_id, with_for_update=generar_faltantes)
     if ruta is None:
         raise HTTPException(404, "No existe la ruta.")
     filas = sesion.execute(
@@ -60,6 +69,12 @@ def _pedidos(
         if parada.ruta_id != ruta_id:
             continue
         link = link_vigente_de_parada(sesion, parada.id, ahora)
+        if (
+            link is None
+            and generar_faltantes
+            and parada_admite_seguimiento(sesion, parada, ruta, ahora)
+        ):
+            link = link_de_seguimiento(sesion, parada.id, ahora).link
         pedidos.append(
             PedidoKommo(
                 parada.id,
@@ -70,7 +85,10 @@ def _pedidos(
                 repeticiones[telefonos[pedido.id]] > 1,
             )
         )
-    sesion.rollback()  # No retener la conexión mientras se consulta Kommo.
+    if generar_faltantes:
+        sesion.commit()
+    else:
+        sesion.rollback()
     return pedidos
 
 
@@ -112,7 +130,9 @@ def _operar(
         inicio = monotonic()
         with _cliente_kommo(token) as cliente:
             kommo = Kommo(cliente)
-            pedidos = _pedidos(sesion, ruta_id, ahora, config.base_publica)
+            pedidos = _pedidos(
+                sesion, ruta_id, ahora, config.base_publica, generar_faltantes=confirmacion is None
+            )
             filas = preparar(kommo, pedidos)
             vigentes = ahora + timedelta(seconds=monotonic() - inicio)
             if pedidos != _pedidos(sesion, ruta_id, vigentes, config.base_publica):

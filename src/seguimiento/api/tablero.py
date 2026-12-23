@@ -921,7 +921,7 @@ async function operarKommo(ruta, confirmacion) {
   $('kommo-filas').replaceChildren();
   $('kommo-estado').textContent = confirmacion
     ? 'Verificando coincidencias y sincronizando…'
-    : 'Buscando coincidencias en Kommo…';
+    : 'Preparando links y buscando coincidencias en Kommo…';
   let error = confirmacion
     ? 'No se recibió el resultado. Abrí otra vista previa para comprobar qué se guardó.'
     : 'No se pudo consultar Kommo. Volvé a intentar.';

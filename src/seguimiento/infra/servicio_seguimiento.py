@@ -50,8 +50,16 @@ def _vigente(sesion: Session, link: LinkAcceso, ahora: datetime) -> bool:
         return False
     ruta = sesion.get(Ruta, parada.ruta_id)
     assert ruta is not None
-    vence = vencimiento_seguimiento(parada.estado, _ultimo_cambio(sesion, parada, ruta), ruta.fecha)
-    return seguimiento_vigente(link.revocado_en, vence, ahora)
+    return seguimiento_vigente(link.revocado_en, _vencimiento(sesion, parada, ruta), ahora)
+
+
+def _vencimiento(sesion: Session, parada: Parada, ruta: Ruta) -> datetime | None:
+    return vencimiento_seguimiento(parada.estado, _ultimo_cambio(sesion, parada, ruta), ruta.fecha)
+
+
+def parada_admite_seguimiento(sesion: Session, parada: Parada, ruta: Ruta, ahora: datetime) -> bool:
+    """Indica si un link nuevo serviría para esta parada."""
+    return seguimiento_vigente(None, _vencimiento(sesion, parada, ruta), ahora)
 
 
 # De estas paradas el link se puede pasar a otra parada del mismo pedido (RN-22): la quitaron de
@@ -101,7 +109,8 @@ def link_vigente_de_parada(sesion: Session, parada_id: int, ahora: datetime) -> 
 
 def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:
     """Reutiliza el link vigente de la parada o del mismo pedido y, si falta, lo crea."""
-    if sesion.get(Parada, parada_id) is None:
+    # Serializa la primera creación si la preparación de Kommo coincide con «Copiar link».
+    if sesion.get(Parada, parada_id, with_for_update=True, populate_existing=True) is None:
         raise LookupError(f"No existe la parada {parada_id}")
     vigente = link_vigente_de_parada(sesion, parada_id, ahora)
     if vigente is not None:

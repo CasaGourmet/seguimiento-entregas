@@ -193,7 +193,7 @@ def _resolver(
 ) -> FilaKommo:
     fila = FilaKommo(pedido.parada_id, pedido.comprobante, pedido.cliente, pedido.url)
     if not pedido.url:
-        return replace(fila, detalle="Sin link vigente. Usá «Copiar link» y volvé a consultar.")
+        return replace(fila, detalle="Sin link vigente para esta parada.")
     if not pedido.telefono:
         return replace(fila, detalle="Sin teléfono válido.")
     if not contactos:

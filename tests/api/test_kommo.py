@@ -177,7 +177,7 @@ def test_120_pedidos_reutilizan_el_link_y_solo_escriben_el_campo_confirmado(
     panel, simulado, monkeypatch
 ):
     pedidos = [pedido(n) for n in range(1, LLAMADAS + 1)]
-    monkeypatch.setattr(api, "_pedidos", lambda *_: pedidos)
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
     ajeno = {"field_id": 321, "values": [{"value": "dato ficticio"}]}
     for p in pedidos:
         simulado.agregar(p, custom_fields_values=[ajeno])
@@ -205,7 +205,9 @@ def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simul
     p = pedido(6, telefono=uno.telefono, telefono_repetido=True)
     q = pedido(7, telefono=uno.telefono, telefono_repetido=True)
     sin_link = PedidoKommo(8, "FA9999-00000008", "Sin link", "1155500077", None)
-    monkeypatch.setattr(api, "_pedidos", lambda *_: [uno, dos, tres, cuatro, cinco, p, q, sin_link])
+    monkeypatch.setattr(
+        api, "_pedidos", lambda *_, **__: [uno, dos, tres, cuatro, cinco, p, q, sin_link]
+    )
     simulado.agregar(uno, name="Lead sin comprobante")
     lead_p = simulado.agregar(p, contacto_id=1, status_id=142)
     lead_q = simulado.agregar(q, contacto_id=1, name=f"Pedido {q.comprobante}")
@@ -249,7 +251,7 @@ def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simul
 def test_exige_sesion_csrf_y_previa_vigente_de_la_misma_ruta_y_sesion(panel, simulado, monkeypatch):
     p = pedido()
     simulado.agregar(p)
-    monkeypatch.setattr(api, "_pedidos", lambda *_: [p])
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: [p])
     previa = _previa(panel)["confirmacion"]
     assert panel.post(RUTA + "/confirmar").status_code == 422
     assert (
@@ -271,7 +273,7 @@ def test_exige_sesion_csrf_y_previa_vigente_de_la_misma_ruta_y_sesion(panel, sim
 
 def test_no_reintenta_escrituras_y_reporta_resultados_parciales(panel, simulado, monkeypatch):
     pedidos = [pedido(n) for n in range(1, 52)]
-    monkeypatch.setattr(api, "_pedidos", lambda *_: pedidos)
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
     for p in pedidos:
         simulado.agregar(p)
     previa = _previa(panel)
@@ -284,44 +286,91 @@ def test_no_reintenta_escrituras_y_reporta_resultados_parciales(panel, simulado,
 
 
 @pytest.mark.integracion
-def test_vista_previa_lee_los_links_vigentes_en_postgres(panel, simulado, engine: Engine):
+def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
+    panel, simulado, engine: Engine
+):
     def sesion():
         with Session(engine) as s:
             yield s
 
     app.dependency_overrides[get_session] = sesion
     p = pedido()
+    p2 = pedido(2)
     simulado.agregar(p, name="Lead abierto sin comprobante")
+    simulado.agregar(p2)
     with Session(engine) as s:
         ruta = Ruta(fecha=date(2026, 12, 23), repartidor="Ruta ficticia")
         otra = Ruta(fecha=ruta.fecha, repartidor="Otra ruta ficticia")
-        s.add_all([ruta, otra])
+        anterior = Ruta(fecha=date(2026, 12, 22), repartidor="Ruta anterior ficticia")
+        vencida = Ruta(fecha=date(2026, 12, 10), repartidor="Ruta vencida ficticia")
+        s.add_all([ruta, otra, anterior, vencida])
         s.flush()
         ruta_id = ruta.id
+        vencida_id = vencida.id
         token = "tokenExistenteDePrueba123"
+        token_movido = "tokenReprogramadoDePrueba123"
+        paradas = {}
+        reprogramado = Pedido(comprobante=pedido(5).comprobante, telefono=None)
+        s.add(reprogramado)
         for n, destino, estado in (
             (1, ruta, EstadoParada.PROGRAMADA),
             (2, ruta, EstadoParada.PROGRAMADA),
             (3, ruta, EstadoParada.QUITADA),
             (4, otra, EstadoParada.PROGRAMADA),
+            (5, ruta, EstadoParada.PROGRAMADA),
+            (6, anterior, EstadoParada.QUITADA),
+            (7, vencida, EstadoParada.PROGRAMADA),
         ):
-            cliente = Pedido(
-                comprobante=pedido(n).comprobante, telefono=p.telefono if n in (1, 4) else None
+            telefono = {1: p.telefono, 2: p2.telefono, 4: p.telefono}.get(n)
+            cliente = (
+                reprogramado
+                if n in (5, 6)
+                else Pedido(comprobante=pedido(n).comprobante, telefono=telefono)
             )
             s.add(cliente)
             s.flush()
             parada = Parada(ruta_id=destino.id, pedido_id=cliente.id, orden=n, estado=estado)
             s.add(parada)
             s.flush()
-            if n == 1:
-                s.add(LinkAcceso(tipo=TipoLink.SEGUIMIENTO, parada_id=parada.id, token=token))
+            paradas[n] = parada.id
+            if n in (1, 6):
+                s.add(
+                    LinkAcceso(
+                        tipo=TipoLink.SEGUIMIENTO,
+                        parada_id=parada.id,
+                        token=token if n == 1 else token_movido,
+                    )
+                )
         s.commit()
-    previa = _previa(panel, RUTA.replace("/1/", f"/{ruta_id}/"))
-    assert len(previa["filas"]) == 2
-    primera, segunda = previa["filas"]
+    url_ruta = RUTA.replace("/1/", f"/{ruta_id}/")
+    previa = _previa(panel, url_ruta)
+    primera, segunda, reprogramada = previa["filas"]
     assert primera["url"] == f"{BASE}/s/{token}"
     assert primera["estado"] == "omitido"  # El mismo teléfono tiene un pedido en otra ruta.
-    assert segunda["url"] is None
+    assert segunda["estado"] == "listo"
+    assert segunda["url"].startswith(f"{BASE}/s/")
+    assert reprogramada["url"] == f"{BASE}/s/{token_movido}"
+    assert reprogramada["estado"] == "omitido"  # El link se prepara aunque falte el teléfono.
+    assert _previa(panel, url_ruta)["filas"] == previa["filas"]
+    assert _previa(panel, RUTA.replace("/1/", f"/{vencida_id}/"))["filas"][0]["url"] is None
     assert simulado.escrituras == []
     with Session(engine) as s:
-        assert s.scalar(select(func.count()).select_from(LinkAcceso)) == 1
+        links = {link.parada_id: link for link in s.scalars(select(LinkAcceso))}
+        assert set(links) == {paradas[1], paradas[2], paradas[5]}
+        assert segunda["url"] == f"{BASE}/s/{links[paradas[2]].token}"
+        links[paradas[2]].revocado_en = HOY
+        s.commit()
+    assert panel.post(url_ruta + "/confirmar", json=previa["confirmacion"]).status_code == 409
+    assert simulado.escrituras == []
+    with Session(engine) as s:
+        assert s.scalar(select(func.count()).select_from(LinkAcceso)) == 3
+
+    nueva = _previa(panel, url_ruta)
+    assert nueva["filas"][1]["url"] != segunda["url"]
+    resp = panel.post(url_ruta + "/confirmar", json=nueva["confirmacion"])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["filas"][1]["estado"] == "actualizado"
+    assert len(simulado.escrituras) == 1
+    assert simulado.escrituras[0][0]["custom_fields_values"][0]["values"] == [
+        {"value": nueva["filas"][1]["url"]},
+    ]

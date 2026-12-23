@@ -63,10 +63,9 @@ def test_url_repartidor_une_base_y_token_sin_barras_de_mas() -> None:
     assert url_repartidor("https://ejemplo.test", "tok") == "https://ejemplo.test/r/tok"
 
 
-def test_whatsapp_abre_whatsapp_web_sin_numero_y_con_el_texto_codificado() -> None:
+def test_whatsapp_abre_en_el_dispositivo_sin_numero_y_con_el_texto_codificado() -> None:
     texto = "Hola Ñandú, ¿cómo va? & más: tocá"
     url = url_whatsapp(texto)
     partes = urlsplit(url)
-    assert (partes.scheme, partes.netloc, partes.path) == ("https", "web.whatsapp.com", "/send")
-    assert "phone" not in parse_qs(partes.query)
-    assert parse_qs(partes.query)["text"] == [texto]
+    assert (partes.scheme, partes.netloc, partes.path) == ("https", "wa.me", "/")
+    assert parse_qs(partes.query) == {"text": [texto]}

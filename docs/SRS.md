@@ -335,7 +335,7 @@ Formato: precondiciones, flujo principal (FP), flujos alternativos (FA) y postco
 
 #### CU-06 Generar link del repartidor
 
-  - **FP:** el usuario toca "Link del repartidor" en una ruta. El sistema crea un token (RN-15), muestra la URL, un botón "Copiar" y un botón "Enviar por WhatsApp" que abre WhatsApp Web sin número (https://web.whatsapp.com/send?text=…, §14.2) y con el texto de RN-17 cargado.
+  - **FP:** el usuario toca "Link del repartidor" en una ruta. El sistema crea un token (RN-15), muestra la URL, un botón "Copiar link" y un botón "Mandar por WhatsApp". WhatsApp abre con el texto de RN-17 cargado y el usuario elige el chat del repartidor (§14.2).
   - **FA-1 (regenerar):** si ya existía un link, el sistema pregunta si quiere reemplazarlo. El link anterior se revoca al instante.
 
 #### CU-07 Enviar aviso al cliente
@@ -941,8 +941,8 @@ Las reglas de lectura son RN-01 a RN-06. Desde la v0.4 se aceptan también las v
 
 ### 14.2 WhatsApp (salida)
 
-  - **Formato:** https://web.whatsapp.com/send?phone=549XXXXXXXXXX\&text=\<mensaje codificado como URL\> (sin `phone` para el link del repartidor, CU-06). Se abre en una pestaña nueva y el envío lo hace una persona con el WhatsApp de Casa Gourmet.
-  - **Por qué WhatsApp Web y no wa.me (v0.13):** wa.me abre la app de WhatsApp instalada en la PC (WhatsApp Desktop), que en la PC del panel no es el WhatsApp de Casa Gourmet. El WhatsApp de la empresa se usa en WhatsApp Web. Si WhatsApp Web no tiene sesión iniciada, muestra el código QR y, después de vincular, abre el chat.
+  - **Link del repartidor (CU-06).** El tablero abre `https://wa.me/?text=…` con el texto completo. El operador elige el chat y pulsa Enviar desde la cuenta que tenga abierta en la app o en WhatsApp Web en ese dispositivo.
+  - **Avisos al cliente (CU-07).** El tablero prepara el mensaje en `https://web.whatsapp.com/send?phone=549XXXXXXXXXX&text=…`. El envío lo hace una persona con el WhatsApp de Casa Gourmet. Si WhatsApp Web pide vincular el dispositivo, muestra un código QR.
   - **Pestaña:** cada envío abre una pestaña nueva. No se puede reutilizar la pestaña de WhatsApp Web que ya está abierta: WhatsApp Web manda `Cross-Origin-Opener-Policy: same-origin-allow-popups` (verificado el 09/12/2026), así que el navegador corta el vínculo con el panel y borra el nombre de la pestaña. WhatsApp Web deja una sola pestaña activa: la anterior muestra "Usar aquí" y se puede cerrar.
   - **Sin cambios para el cliente:** el botón "Escribinos por WhatsApp" de la página del cliente (/s/) sigue con wa.me, porque el cliente la abre en el celular y ahí wa.me abre su app.
   - **No** se usa la API de WhatsApp Business en el MVP.

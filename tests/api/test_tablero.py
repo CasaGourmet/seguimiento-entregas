@@ -193,6 +193,21 @@ def test_dia_sin_rutas(cliente: TestClient) -> None:
     r = cliente.get("/api/panel/tablero")
     assert r.status_code == 200
     assert r.json() == {
+        "resumen_dia": dict.fromkeys(
+            (
+                "total",
+                "entregados",
+                "en_camino",
+                "llegando",
+                "no_entregados",
+                "programados",
+                "avisos_pendientes",
+                "kommo_sincronizados",
+                "kommo_total",
+                "cobros_pendientes",
+            ),
+            0,
+        ),
         "fecha": "2026-11-19",
         "fecha_texto": "19/11/2026",
         "es_hoy": True,
@@ -233,6 +248,18 @@ def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> N
 
     datos = cliente.get("/api/panel/tablero?fecha=2026-11-19").json()
     assert datos["es_hoy"] is True
+    assert datos["resumen_dia"] == {
+        "total": 5,
+        "entregados": 1,
+        "en_camino": 2,
+        "llegando": 1,
+        "no_entregados": 0,
+        "programados": 1,
+        "avisos_pendientes": 2,
+        "kommo_sincronizados": 0,
+        "kommo_total": 0,
+        "cobros_pendientes": 0,
+    }
     assert [r["repartidor"] for r in datos["rutas"]] == ["Bruno", "Sergio"]  # sale antes, primero
     bruno, sergio_json = datos["rutas"]
     assert bruno["estado"] == "PROGRAMADA"
@@ -261,7 +288,7 @@ def test_rutas_paradas_conteo_y_avisos(cliente: TestClient, engine: Engine) -> N
         "aviso_pendiente": False,  # ya se entregó: no tiene sentido avisar (HU-13)
         "link_disponible": True,  # se puede copiar el link (se pide aparte, no viene acá)
         "kommo": {
-            "estado": "PENDIENTE",
+            "estado": "SIN_CLASIFICAR",
             "verificado_en": None,
             "verificado_texto": None,
             "url_lead": None,
@@ -586,6 +613,14 @@ def test_el_tablero_trae_tipo_grupo_y_cuantas_paradas_faltan_clasificar(
     assert paradas[3]["tipo_texto"] == "Sin clasificar"
     assert datos["rutas"][0]["sin_clasificar"] == 1
     assert datos["sin_clasificar"] == 1
+    assert datos["resumen_dia"]["total"] == 4
+    assert datos["resumen_dia"]["kommo_total"] == 2
+    assert [p["kommo"]["estado"] for p in paradas[:4]] == [
+        "PENDIENTE",
+        "PENDIENTE",
+        "NO_APLICA",
+        "SIN_CLASIFICAR",
+    ]
     assert datos["aviso_sin_clasificar"].startswith("1 parada sin clasificar")
 
 

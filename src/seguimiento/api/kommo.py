@@ -19,6 +19,7 @@ from seguimiento.dominio.entidades import EstadoParada
 from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.seguimiento import url_seguimiento
 from seguimiento.dominio.telefono import normalizar_telefono
+from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.config import get_settings
 from seguimiento.infra.kommo import BASE_KOMMO, ErrorKommo, FilaKommo, Kommo, PedidoKommo, preparar
 from seguimiento.infra.modelos import Parada, Pedido, Ruta
@@ -70,9 +71,11 @@ def _pedidos(
     for parada, pedido in filas:
         if parada.ruta_id != ruta_id:
             continue
-        link = link_vigente_de_parada(sesion, parada.id, ahora)
+        aplica = grupo_de(parada.tipo_cliente) is GrupoAviso.AUTOMATICO
+        link = link_vigente_de_parada(sesion, parada.id, ahora) if aplica else None
         if (
-            link is None
+            aplica
+            and link is None
             and generar_faltantes
             and parada_admite_seguimiento(sesion, parada, ruta, ahora)
         ):
@@ -86,6 +89,7 @@ def _pedidos(
                 url_seguimiento(base_publica, link.token) if link else None,
                 calcular_franja(parada.hora_aprox).texto,
                 repeticiones[telefonos[pedido.id]] > 1,
+                parada.tipo_cliente,
             )
         )
     if generar_faltantes:

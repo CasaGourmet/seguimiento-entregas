@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from seguimiento.dominio.entidades import EstadoParada
+from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.kommo import BASE_KOMMO, FilaKommo, PedidoKommo
 from seguimiento.infra.modelos import Parada
 
@@ -46,7 +47,12 @@ def guardar_resultado_kommo(
     """Guarda el lead identificado y, solo si Kommo confirmó el valor, la verificación."""
     if not filas:
         return
-    por_parada = {fila.parada_id: fila for fila in filas}
+    # No consultar ni sobrescribir verificaciones históricas de clientes excluidos.
+    por_parada = {
+        fila.parada_id: fila for fila in filas if fila.estado not in ("no_aplica", "sin_clasificar")
+    }
+    if not por_parada:
+        return
     por_pedido = {pedido.parada_id: pedido for pedido in pedidos}
     paradas = sesion.scalars(select(Parada).where(Parada.id.in_(por_parada)))
     for parada in paradas:
@@ -77,6 +83,9 @@ def guardar_resultado_kommo(
 def estado_kommo(
     parada: Parada, telefono: str | None, identidad: str | None, valor: str | None
 ) -> EstadoKommo:
+    if grupo_de(parada.tipo_cliente) is not GrupoAviso.AUTOMATICO:
+        estado = "SIN_CLASIFICAR" if parada.tipo_cliente is None else "NO_APLICA"
+        return EstadoKommo(estado, parada.kommo_verificado_en)
     lead_id = parada.kommo_lead_id if identidad == parada.kommo_identidad else None
     puede_identificar = telefono is not None and parada.estado is not EstadoParada.QUITADA
     url_lead = f"{BASE_KOMMO}/leads/detail/{lead_id}" if puede_identificar and lead_id else None

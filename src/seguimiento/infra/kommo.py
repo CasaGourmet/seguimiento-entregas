@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from seguimiento.dominio.telefono import normalizar_telefono
+from seguimiento.dominio.tipo_cliente import GrupoAviso, TipoCliente, grupo_de
 
 BASE_KOMMO = "https://casagourmetonline.kommo.com"
 CAMPO_SEGUIMIENTO = 1162856
@@ -152,6 +153,7 @@ class PedidoKommo:
     url: str | None
     franja: str
     telefono_repetido: bool = False
+    tipo_cliente: TipoCliente | None = None
 
 
 @dataclass(frozen=True)
@@ -171,7 +173,11 @@ class FilaKommo:
 def preparar(kommo: Kommo, pedidos: list[PedidoKommo]) -> list[FilaKommo]:
     contactos = {
         telefono: kommo.contactos_por_telefono(telefono)
-        for telefono in dict.fromkeys(p.telefono for p in pedidos if p.url and p.telefono)
+        for telefono in dict.fromkeys(
+            p.telefono
+            for p in pedidos
+            if grupo_de(p.tipo_cliente) is GrupoAviso.AUTOMATICO and p.url and p.telefono
+        )
     }
     por_contacto = {
         c[0]["id"]: {lead["id"] for lead in _entidades(c[0], "leads")}
@@ -194,6 +200,17 @@ def preparar(kommo: Kommo, pedidos: list[PedidoKommo]) -> list[FilaKommo]:
 def _resolver(
     pedido: PedidoKommo, contactos: list[dict], por_contacto: dict[int, set[int]], leads: dict
 ) -> FilaKommo:
+    if grupo_de(pedido.tipo_cliente) is not GrupoAviso.AUTOMATICO:
+        sin_tipo = pedido.tipo_cliente is None
+        return FilaKommo(
+            pedido.parada_id,
+            pedido.comprobante,
+            pedido.cliente,
+            None,
+            None,
+            estado="sin_clasificar" if sin_tipo else "no_aplica",
+            detalle="Sin clasificar: corregir el Tipo en la hoja." if sin_tipo else "",
+        )
     valor = valor_para_kommo(pedido.url, pedido.franja)
     fila = FilaKommo(pedido.parada_id, pedido.comprobante, pedido.cliente, pedido.url, valor)
     if not pedido.url:

@@ -17,7 +17,7 @@ from seguimiento.api import kommo as api
 from seguimiento.api.main import app
 from seguimiento.dominio.entidades import EstadoParada, TipoLink
 from seguimiento.infra import kommo as integracion
-from seguimiento.infra.config import Settings
+from seguimiento.infra.config import Settings, get_settings
 from seguimiento.infra.db import get_session
 from seguimiento.infra.kommo import CAMPO_SEGUIMIENTO, PedidoKommo
 from seguimiento.infra.modelos import LinkAcceso, Parada, Pedido, Ruta
@@ -126,8 +126,14 @@ class KommoFicticio:
 
 
 @pytest.fixture
-def simulado(monkeypatch):
+def simulado(monkeypatch, request):
     kommo = KommoFicticio()
+    monkeypatch.setenv("BASE_PUBLICA", BASE)
+    monkeypatch.setenv("KOMMO_ACCESS_TOKEN", "token-ficticio")
+    get_settings.cache_clear()
+    request.addfinalizer(get_settings.cache_clear)
+    if request.node.get_closest_marker("integracion") is None:
+        monkeypatch.setattr(api, "guardar_resultado_kommo", lambda *_: None)
     monkeypatch.setattr(integracion, "sleep", lambda _: None)
     monkeypatch.setattr(
         api,
@@ -390,6 +396,18 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
                 )
         s.commit()
     url_ruta = RUTA.replace("/1/", f"/{ruta_id}/")
+
+    def tablero():
+        resp = panel.get("/api/panel/tablero?fecha=2026-12-23")
+        assert resp.status_code == 200, resp.text
+        ruta_json = next(r for r in resp.json()["rutas"] if r["id"] == ruta_id)
+        return {p["orden"]: p for p in ruta_json["paradas"]}
+
+    sin_consultar = tablero()
+    assert sin_consultar[2]["kommo"]["estado"] == "PENDIENTE"
+    assert sin_consultar[2]["kommo"]["verificado_en"] is None
+    assert sin_consultar[2]["kommo"]["url_lead"] is None
+    assert simulado.consultas == []
     previa = _previa(panel, url_ruta)
     primera, segunda, reprogramada = previa["filas"]
     assert primera["url"] == f"{BASE}/s/{token}"
@@ -399,6 +417,12 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert segunda["valor"] == f"{segunda['url']} entre las 11:30 y las 13:30"
     assert reprogramada["url"] == f"{BASE}/s/{token_movido}"
     assert reprogramada["estado"] == "omitido"  # El link se prepara aunque falte el teléfono.
+    despues_previa = tablero()
+    assert despues_previa[1]["kommo"]["estado"] == "NO_SINCRONIZADO"
+    assert despues_previa[1]["kommo"]["url_lead"] is None
+    assert despues_previa[2]["kommo"]["estado"] == "PENDIENTE"
+    assert despues_previa[2]["kommo"]["verificado_en"] is None
+    assert despues_previa[2]["kommo"]["url_lead"] == f"{integracion.BASE_KOMMO}/leads/detail/1002"
     assert _previa(panel, url_ruta)["filas"] == previa["filas"]
     assert _previa(panel, RUTA.replace("/1/", f"/{vencida_id}/"))["filas"][0]["url"] is None
     assert simulado.escrituras == []
@@ -422,3 +446,48 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert simulado.escrituras[0][0]["custom_fields_values"][0]["values"] == [
         {"value": nueva["filas"][1]["valor"]},
     ]
+    consultas = list(simulado.consultas)
+    pedido_verificado = tablero()[2]
+    assert pedido_verificado["kommo"]["estado"] == "VERIFICADO"
+    assert pedido_verificado["kommo"]["verificado_en"] is not None
+    assert pedido_verificado["kommo"]["verificado_texto"].startswith("23/12/2026")
+    assert pedido_verificado["aviso"] != "ENVIADO"
+    assert tablero()[2] == pedido_verificado
+    assert simulado.consultas == consultas
+
+    with Session(engine) as s:
+        s.get_one(Parada, paradas[2]).hora_aprox = time(14)
+        s.commit()
+    cambio_hora = tablero()[2]["kommo"]
+    assert cambio_hora["estado"] == "RESINCRONIZAR"
+    assert cambio_hora["verificado_en"] == pedido_verificado["kommo"]["verificado_en"]
+    assert cambio_hora["url_lead"] == pedido_verificado["kommo"]["url_lead"]
+
+    # El valor exacto ya existe en Kommo y la vista previa puede verificarlo por lectura.
+    campo = simulado.leads[1002]["custom_fields_values"][0]
+    campo["values"] = [{"value": f"{nueva['filas'][1]['url']} entre las 13:30 y las 15:30"}]
+    assert _previa(panel, url_ruta)["filas"][1]["estado"] == "sin_cambios"
+    assert tablero()[2]["kommo"]["estado"] == "VERIFICADO"
+    assert len(simulado.escrituras) == 1
+
+    confirmado = campo["values"]
+    campo["values"] = []
+    assert _previa(panel, url_ruta)["filas"][1]["estado"] == "listo"
+    assert tablero()[2]["kommo"]["estado"] == "NO_SINCRONIZADO"
+    campo["values"] = confirmado
+    assert _previa(panel, url_ruta)["filas"][1]["estado"] == "sin_cambios"
+
+    with Session(engine) as s:
+        links = s.scalars(select(LinkAcceso).where(LinkAcceso.parada_id == paradas[2]))
+        for link in links:
+            link.revocado_en = HOY
+        s.commit()
+    assert tablero()[2]["kommo"]["estado"] == "RESINCRONIZAR"
+
+    simulado.agregar(p2, contacto_id=222, lead_id=2222)
+    assert _previa(panel, url_ruta)["filas"][1]["estado"] == "omitido"
+    ambiguo = tablero()[2]["kommo"]
+    assert ambiguo["estado"] == "NO_SINCRONIZADO"
+    assert ambiguo["verificado_en"] is not None
+    assert ambiguo["url_lead"] is None
+    assert len(simulado.escrituras) == 1

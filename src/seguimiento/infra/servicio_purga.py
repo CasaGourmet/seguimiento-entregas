@@ -43,6 +43,11 @@ def _paradas_a_purgar(corte: date) -> ColumnElement[bool]:
         Parada.direccion.is_not(None),
         Parada.comentario.is_not(None),
         Parada.nota_no_entrega.is_not(None),
+        Parada.kommo_lead_id.is_not(None),
+        Parada.kommo_identidad.is_not(None),
+        Parada.kommo_huella_verificada.is_not(None),
+        Parada.kommo_verificado_en.is_not(None),
+        Parada.kommo_no_sincronizado.is_(True),
     )
     ruta_vieja = Parada.ruta_id.in_(select(Ruta.id).where(Ruta.fecha < corte))
     return and_(ruta_vieja, con_datos)
@@ -78,7 +83,16 @@ def purgar(sesion: Session, ahora: datetime, *, simular: bool = False) -> Result
     resultado_paradas = sesion.execute(
         update(Parada)
         .where(donde_paradas)
-        .values(direccion=None, comentario=None, nota_no_entrega=None)
+        .values(
+            direccion=None,
+            comentario=None,
+            nota_no_entrega=None,
+            kommo_lead_id=None,
+            kommo_identidad=None,
+            kommo_huella_verificada=None,
+            kommo_verificado_en=None,
+            kommo_no_sincronizado=False,
+        )
         .execution_options(synchronize_session=False)
     )
     resultado_pedidos = sesion.execute(

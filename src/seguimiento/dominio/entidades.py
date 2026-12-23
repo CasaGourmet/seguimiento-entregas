@@ -67,7 +67,17 @@ class TipoLink(StrEnum):
 # Se conservan comprobante, localidad, fechas, estados, eventos, forma de pago y cobro.
 CAMPOS_PURGABLES: dict[str, frozenset[str]] = {
     "pedido": frozenset({"nombre", "telefono"}),
-    "parada": frozenset({"direccion", "comentario", "nota_no_entrega"}),
+    "parada": frozenset(
+        {
+            "direccion",
+            "comentario",
+            "nota_no_entrega",
+            "kommo_lead_id",
+            "kommo_identidad",
+            "kommo_huella_verificada",
+            "kommo_verificado_en",
+        }
+    ),
 }
 
 

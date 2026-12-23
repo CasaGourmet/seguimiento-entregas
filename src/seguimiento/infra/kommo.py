@@ -194,7 +194,7 @@ def preparar(kommo: Kommo, pedidos: list[PedidoKommo]) -> list[FilaKommo]:
 def _resolver(
     pedido: PedidoKommo, contactos: list[dict], por_contacto: dict[int, set[int]], leads: dict
 ) -> FilaKommo:
-    valor = f"{pedido.url} {pedido.franja}" if pedido.url else None
+    valor = valor_para_kommo(pedido.url, pedido.franja)
     fila = FilaKommo(pedido.parada_id, pedido.comprobante, pedido.cliente, pedido.url, valor)
     if not pedido.url:
         return replace(fila, detalle="Sin link vigente para esta parada.")
@@ -262,6 +262,10 @@ def _mismo_link(valor: str, url: str) -> bool:
     return partes == [url] or (
         len(partes) == 2 and partes[0] == url and _FRANJA_GUARDADA.fullmatch(partes[1]) is not None
     )
+
+
+def valor_para_kommo(url: str | None, franja: str) -> str | None:
+    return f"{url} {franja}" if url else None
 
 
 def _coincide_comprobante(pedido: PedidoKommo, lead: dict) -> bool:

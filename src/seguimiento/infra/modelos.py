@@ -231,6 +231,19 @@ class Parada(Base):
         ForeignKey("usuario.id", ondelete="SET NULL", name="fk_parada_aviso_usuario"),
         nullable=True,
     )
+    kommo_lead_id: Mapped[int | None] = mapped_column(nullable=True, info={"purgable": True})
+    kommo_identidad: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, info={"purgable": True}
+    )
+    kommo_huella_verificada: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, info={"purgable": True}
+    )
+    kommo_verificado_en: Mapped[datetime | None] = mapped_column(
+        FechaHoraUTC, nullable=True, info={"purgable": True}
+    )
+    kommo_no_sincronizado: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     # Copia del `estado_nuevo` del último evento, para consultar rápido. La verdad es el historial.
     estado: Mapped[EstadoParada] = mapped_column(
         _enum(EstadoParada, "estado_parada"),

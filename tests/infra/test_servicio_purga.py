@@ -100,6 +100,26 @@ def test_borde_59_60_61_dias_en_la_parada(sesion: Session, dias: int, se_purga: 
     assert _sin_datos(parada) if se_purga else _con_datos(parada)
 
 
+def test_purga_los_datos_de_kommo_aunque_no_haya_direccion_o_notas(sesion: Session) -> None:
+    parada = _parada(sesion, _pedido(sesion, 1), 61)
+    parada.direccion = parada.comentario = parada.nota_no_entrega = None
+    parada.kommo_lead_id = 123
+    parada.kommo_identidad = "a" * 64
+    parada.kommo_huella_verificada = "b" * 64
+    parada.kommo_verificado_en = AHORA - timedelta(days=61)
+    parada.kommo_no_sincronizado = True
+    sesion.commit()
+
+    assert purgar(sesion, AHORA).paradas == 1
+    sesion.commit()
+    sesion.refresh(parada)
+    assert parada.kommo_lead_id is None
+    assert parada.kommo_identidad is None
+    assert parada.kommo_huella_verificada is None
+    assert parada.kommo_verificado_en is None
+    assert not parada.kommo_no_sincronizado
+
+
 @pytest.mark.parametrize(("dias", "se_purga"), [(59, False), (60, False), (61, True)])
 def test_borde_59_60_61_dias_en_nombre_y_telefono(
     sesion: Session, dias: int, se_purga: bool

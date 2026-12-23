@@ -85,6 +85,7 @@ def _cuando_enviado(momento: datetime | None, hoy: date) -> str | None:
 
 def _parada(r: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> dict[str, Any]:
     enviado = _cuando_enviado(p.aviso_enviado_en, hoy)
+    verificado = a_art(p.kommo.verificado_en) if p.kommo.verificado_en else None
     return {
         "id": p.id,
         "orden": p.orden,
@@ -101,6 +102,12 @@ def _parada(r: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> dict[str,
         # Para los botones "Copiar link" y "Copiar mensaje": solo banderas, el link (con su
         # token) se pide aparte, al apretar el botón.
         "link_disponible": p.estado is not EstadoParada.QUITADA,
+        "kommo": {
+            "estado": p.kommo.estado,
+            "verificado_en": verificado.isoformat() if verificado else None,
+            "verificado_texto": f"{verificado:%d/%m/%Y %H:%M}" if verificado else None,
+            "url_lead": p.kommo.url_lead,
+        },
         "mensaje_disponible": tipo_de_mensaje(r.estado, p.estado, fecha, hoy) is not None,
         "franja": calcular_franja(p.hora).texto,
         "reprogramado": p.reprogramado,
@@ -159,7 +166,7 @@ def get_tablero(
     hoy = a_art(ahora).date()
     elegida = fecha or hoy
     response.headers["Cache-Control"] = "no-store"
-    rutas = tablero_del_dia(sesion, elegida)
+    rutas = tablero_del_dia(sesion, elegida, ahora)
     creados = links_vigentes_por_ruta(sesion, [r.id for r in rutas], ahora)
     # El link vence a las 23:59 del día de la ruta: después ya no tiene sentido crearlo (RN-15).
     se_puede = ahora <= vencimiento_repartidor(elegida)
@@ -329,6 +336,8 @@ th{background:#fafafa}
 .avisos .franja{color:#555}
 td .a-txt{margin-right:.5rem}
 td .a-botones{display:inline-flex;gap:.5rem}
+.estado-kommo{white-space:normal}
+.estado-kommo time,.estado-kommo a{display:block;font-size:.85rem}
 .link{margin:.3rem .6rem .6rem;padding:.5rem .7rem;border:1px solid #b9cdf0;border-radius:4px;
   background:#f4f8ff}
 .link h3{margin:0 0 .3rem;font-size:.95rem}
@@ -775,6 +784,30 @@ function celdaLink(p) {
   td.appendChild(botones);
   return td;
 }
+const estadoFilaKommo = {
+  VERIFICADO: '🟢 Link verificado en Kommo',
+  PENDIENTE: '🟡 Pendiente de sincronizar',
+  RESINCRONIZAR: '🟠 Requiere resincronización',
+  NO_SINCRONIZADO: '🔴 No sincronizado',
+};
+function celdaKommo(p) {
+  const td = el('td', null, 'estado-kommo');
+  const estado = p.kommo;
+  td.appendChild(el('span', estadoFilaKommo[estado.estado]));
+  if (estado.verificado_en) {
+    const fecha = el('time', `Última verificación: ${estado.verificado_texto}`);
+    fecha.dateTime = estado.verificado_en;
+    td.appendChild(fecha);
+  }
+  if (estado.url_lead) {
+    const acceso = el('a', 'Abrir en Kommo');
+    acceso.href = estado.url_lead;
+    acceso.target = '_blank';
+    acceso.rel = 'noopener noreferrer';
+    td.appendChild(acceso);
+  }
+  return td;
+}
 function celdaAviso(p) {
   const td = el('td', null, 'a-' + p.aviso);
   td.appendChild(el('span', p.aviso_texto, 'a-txt'));
@@ -795,6 +828,7 @@ function celdaAviso(p) {
 }
 const COLUMNAS = [
   'Orden', 'Hora', 'Cliente', 'Tipo', 'Localidad', 'Estado', 'Pago y cobro', 'Aviso', 'Link',
+  'Kommo',
 ];
 const SIMBOLO = {
   PROGRAMADA: '○', EN_CAMINO: '→', LLEGANDO: '●', ENTREGADA: '✓', NO_ENTREGADA: '✕',
@@ -943,6 +977,7 @@ async function operarKommo(ruta, confirmacion) {
       throw new Error();
     }
     mostrarFilasKommo(datos.filas);
+    cargar();
     if (datos.confirmacion) {
       const cantidad = datos.filas.filter((f) => f.estado === 'listo').length;
       aceptar.textContent = cantidad === 1 ? 'Actualizar 1 lead' : `Actualizar ${cantidad} leads`;
@@ -1004,7 +1039,7 @@ function dibujarRuta(r) {
   visibles.forEach((p) => {
     t.appendChild(fila([
       [p.orden], [p.hora || '—'], [p.cliente || '—'], celdaTipo(p), [p.localidad || '—'],
-      celdaEstado(p), [p.pago], celdaAviso(p), celdaLink(p),
+      celdaEstado(p), [p.pago], celdaAviso(p), celdaLink(p), celdaKommo(p),
     ]));
   });
   const envoltura = el('div', null, 'tabla');

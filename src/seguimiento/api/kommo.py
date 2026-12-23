@@ -22,6 +22,7 @@ from seguimiento.dominio.telefono import normalizar_telefono
 from seguimiento.infra.config import get_settings
 from seguimiento.infra.kommo import BASE_KOMMO, ErrorKommo, FilaKommo, Kommo, PedidoKommo, preparar
 from seguimiento.infra.modelos import Parada, Pedido, Ruta
+from seguimiento.infra.servicio_estado_kommo import guardar_resultado_kommo
 from seguimiento.infra.servicio_seguimiento import (
     link_de_seguimiento,
     link_vigente_de_parada,
@@ -155,6 +156,8 @@ def _operar(
                     "vence": vence,
                     "firma": _firma(token, token_sesion, ruta_id, vence, listas),
                 }
+            verificado_en = ahora + timedelta(seconds=monotonic() - inicio)
+            guardar_resultado_kommo(sesion, pedidos, filas, verificado_en, token)
     except ErrorKommo as error:
         raise HTTPException(502, str(error)) from None
     finally:

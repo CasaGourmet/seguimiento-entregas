@@ -4,15 +4,16 @@ Igual que `servicio_links`, NO hace commit: lo confirma quien lo llama.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from seguimiento.dominio.entidades import EstadoParada, TipoLink
 from seguimiento.dominio.eventos import hora_efectiva
 from seguimiento.dominio.links import generar_token
 from seguimiento.dominio.seguimiento import (
+    ESTADOS_FINALES,
     VistaCliente,
     seguimiento_vigente,
     vencimiento_seguimiento,
@@ -105,6 +106,45 @@ def link_vigente_de_parada(sesion: Session, parada_id: int, ahora: datetime) -> 
         if _vigente(sesion, link, ahora):
             return link
     return None
+
+
+def tokens_vigentes_por_parada(
+    sesion: Session, paradas: list[Parada], fecha: date, ahora: datetime
+) -> dict[int, str]:
+    """Lee los links vigentes del tablero en bloque, con la misma vigencia que la página pública."""
+    if not paradas:
+        return {}
+    finales = [p.id for p in paradas if p.estado in ESTADOS_FINALES]
+    ultimos = {}
+    if finales:
+        ids = (
+            select(func.max(Evento.id))
+            .where(Evento.parada_id.in_(finales), Evento.datos[TIPO_ALERTA].astext.is_(None))
+            .group_by(Evento.parada_id)
+        )
+        ultimos = {
+            e.parada_id: hora_efectiva(e.ocurrido_en, e.recibido_en, fecha)
+            for e in sesion.scalars(select(Evento).where(Evento.id.in_(ids)))
+        }
+    vigentes = [
+        p.id
+        for p in paradas
+        if seguimiento_vigente(
+            None, vencimiento_seguimiento(p.estado, ultimos.get(p.id), fecha), ahora
+        )
+    ]
+    if not vigentes:
+        return {}
+    links = sesion.scalars(
+        select(LinkAcceso)
+        .where(LinkAcceso.tipo == TipoLink.SEGUIMIENTO, LinkAcceso.parada_id.in_(vigentes))
+        .order_by(LinkAcceso.id.desc())
+    )
+    tokens = {}
+    for link in links:
+        if link.parada_id is not None and seguimiento_vigente(link.revocado_en, None, ahora):
+            tokens.setdefault(link.parada_id, link.token)
+    return tokens
 
 
 def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:

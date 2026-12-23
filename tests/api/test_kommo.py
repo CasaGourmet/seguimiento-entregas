@@ -2,7 +2,8 @@
 
 import json
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime, time
 from types import SimpleNamespace
 
 import httpx
@@ -27,13 +28,14 @@ BASE = "https://seguimiento.ejemplo.test"
 LLAMADAS = 120
 
 
-def pedido(n=1, telefono=None, **datos):
+def pedido(n=1, telefono=None, franja="entre las 11:30 y las 13:30", **datos):
     return PedidoKommo(
         n,
         f"FA9999-{n:08}",
         f"Cliente de prueba {n}",
         telefono or f"115550{n:04}",
         f"{BASE}/s/link-ficticio-{n:08}",
+        franja,
         **datos,
     )
 
@@ -193,18 +195,49 @@ def test_120_pedidos_reutilizan_el_link_y_solo_escriben_el_campo_confirmado(
     for p in pedidos:
         assert simulado.leads[1000 + p.parada_id]["custom_fields_values"] == [
             ajeno,
-            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": p.url}]},
+            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": f"{p.url} {p.franja}"}]},
         ]
     siguiente = _previa(panel)
     assert not siguiente["confirmacion"]
     assert all(f["estado"] == "sin_cambios" for f in siguiente["filas"])
 
 
+@pytest.mark.parametrize("sufijo", ["", " durante el día", " entre las 09:30 y las 11:30"])
+def test_actualiza_la_franja_del_mismo_link_sin_comprobante_en_el_lead(
+    panel, simulado, monkeypatch, sufijo
+):
+    p = pedido()
+    pedidos = [p]
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
+    simulado.agregar(
+        p,
+        name="Lead abierto sin comprobante",
+        custom_fields_values=[
+            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": p.url + sufijo}]}
+        ],
+    )
+    previa = _previa(panel)
+    assert previa["filas"][0]["estado"] == "listo"
+    assert previa["filas"][0]["valor"] == f"{p.url} entre las 11:30 y las 13:30"
+    assert simulado.escrituras == []
+
+    pedidos[0] = replace(p, franja="entre las 12:30 y las 14:30")
+    assert panel.post(RUTA + "/confirmar", json=previa["confirmacion"]).status_code == 409
+    assert simulado.escrituras == []
+    nueva = _previa(panel)
+    resp = panel.post(RUTA + "/confirmar", json=nueva["confirmacion"])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["filas"][0]["estado"] == "actualizado"
+    assert simulado.escrituras[0][0]["custom_fields_values"] == [
+        {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": nueva["filas"][0]["valor"]}]}
+    ]
+
+
 def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simulado, monkeypatch):
     uno, dos, tres, cuatro, cinco = [pedido(n) for n in range(1, 6)]
     p = pedido(6, telefono=uno.telefono, telefono_repetido=True)
     q = pedido(7, telefono=uno.telefono, telefono_repetido=True)
-    sin_link = PedidoKommo(8, "FA9999-00000008", "Sin link", "1155500077", None)
+    sin_link = PedidoKommo(8, "FA9999-00000008", "Sin link", "1155500077", None, "durante el día")
     monkeypatch.setattr(
         api, "_pedidos", lambda *_, **__: [uno, dos, tres, cuatro, cinco, p, q, sin_link]
     )
@@ -214,14 +247,22 @@ def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simul
     contactos = simulado.contactos[uno.telefono]
     contactos[0]["_embedded"]["leads"] += [{"id": lead_p["id"]}, {"id": lead_q["id"]}]
     simulado.contactos[uno.telefono] = contactos[:1]
-    simulado.agregar(dos)
+    simulado.agregar(
+        dos,
+        custom_fields_values=[
+            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": dos.url}]},
+        ],
+    )
     simulado.agregar(dos, contacto_id=222, lead_id=2222)
     simulado.segunda_pagina[dos.telefono] = [simulado.contactos[dos.telefono].pop()]
     simulado.agregar(
         tres,
         name="Lead sin comprobante",
         custom_fields_values=[
-            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": BASE + "/s/otro-pedido"}]},
+            {
+                "field_id": CAMPO_SEGUIMIENTO,
+                "values": [{"value": f"{tres.url}-otro durante el día"}],
+            },
         ],
     )
     simulado.agregar(cuatro, name=pedido(9).comprobante)
@@ -329,7 +370,13 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
             )
             s.add(cliente)
             s.flush()
-            parada = Parada(ruta_id=destino.id, pedido_id=cliente.id, orden=n, estado=estado)
+            parada = Parada(
+                ruta_id=destino.id,
+                pedido_id=cliente.id,
+                orden=n,
+                estado=estado,
+                hora_aprox=time(12) if n == 2 else None,
+            )
             s.add(parada)
             s.flush()
             paradas[n] = parada.id
@@ -349,6 +396,7 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert primera["estado"] == "omitido"  # El mismo teléfono tiene un pedido en otra ruta.
     assert segunda["estado"] == "listo"
     assert segunda["url"].startswith(f"{BASE}/s/")
+    assert segunda["valor"] == f"{segunda['url']} entre las 11:30 y las 13:30"
     assert reprogramada["url"] == f"{BASE}/s/{token_movido}"
     assert reprogramada["estado"] == "omitido"  # El link se prepara aunque falte el teléfono.
     assert _previa(panel, url_ruta)["filas"] == previa["filas"]
@@ -372,5 +420,5 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert resp.json()["filas"][1]["estado"] == "actualizado"
     assert len(simulado.escrituras) == 1
     assert simulado.escrituras[0][0]["custom_fields_values"][0]["values"] == [
-        {"value": nueva["filas"][1]["url"]},
+        {"value": nueva["filas"][1]["valor"]},
     ]

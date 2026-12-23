@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from seguimiento.api.acceso import RelojDep, SesionDep, TokenDep, exigir_sesion_api
 from seguimiento.dominio.entidades import EstadoParada
+from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.seguimiento import url_seguimiento
 from seguimiento.dominio.telefono import normalizar_telefono
 from seguimiento.infra.config import get_settings
@@ -82,6 +83,7 @@ def _pedidos(
                 pedido.nombre,
                 telefonos[pedido.id],
                 url_seguimiento(base_publica, link.token) if link else None,
+                calcular_franja(parada.hora_aprox).texto,
                 repeticiones[telefonos[pedido.id]] > 1,
             )
         )

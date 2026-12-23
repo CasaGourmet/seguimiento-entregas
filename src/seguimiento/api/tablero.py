@@ -249,11 +249,13 @@ _PAGINA = """<h1>Tablero del día</h1>
 <dialog id="kommo-dialogo" aria-labelledby="kommo-titulo">
 <h2 id="kommo-titulo">Sincronizar con Kommo</h2>
 <p id="kommo-ruta"></p>
-<p>Revisá el lead y el link de cada pedido antes de actualizar.</p>
+<p>Revisá el lead, el link y la franja horaria de cada pedido antes de actualizar.</p>
 <p id="kommo-estado" role="status"></p>
 <div id="kommo-tabla" hidden>
 <table>
-<thead><tr><th>Pedido</th><th>Lead de Kommo</th><th>Link</th><th>Resultado</th></tr></thead>
+<thead>
+<tr><th>Pedido</th><th>Lead de Kommo</th><th>Link y franja</th><th>Resultado</th></tr>
+</thead>
 <tbody id="kommo-filas"></tbody>
 </table>
 </div>
@@ -899,7 +901,7 @@ function mostrarFilasKommo(filas) {
     const pedido = el('td', f.comprobante);
     if (f.cliente) pedido.appendChild(el('div', f.cliente));
     const lead = el('td', f.lead_id ? `#${f.lead_id} · ${f.lead_nombre || 'Lead'}` : '—');
-    const link = el('td', f.url || '—');
+    const link = el('td', f.valor || '—');
     const estado = el('td', estadosKommo[f.estado]);
     if (f.detalle) estado.appendChild(el('div', f.detalle));
     fila.append(pedido, lead, link, estado);

@@ -16,6 +16,7 @@ from seguimiento.dominio.telefono import normalizar_telefono
 BASE_KOMMO = "https://casagourmetonline.kommo.com"
 CAMPO_SEGUIMIENTO = 1162856
 _COMPROBANTE = re.compile(r"(?<![\w-])[A-Z]{0,3}\d{4,5}-\d{6,8}(?![\w-])")
+_FRANJA_GUARDADA = re.compile(r"(?:durante el día|entre las \d{2}:\d{2} y las \d{2}:\d{2})")
 
 
 class ErrorKommo(Exception):
@@ -88,7 +89,7 @@ class Kommo:
                         {
                             "id": fila.lead_id,
                             "custom_fields_values": [
-                                {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": fila.url}]}
+                                {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": fila.valor}]}
                             ],
                         }
                         for fila in lote
@@ -105,7 +106,7 @@ class Kommo:
                 )
                 return resultados
             for fila in lote:
-                coincide = _links_guardados(leidos.get(fila.lead_id, {})) == (fila.url,)
+                coincide = _valores_guardados(leidos.get(fila.lead_id, {})) == (fila.valor,)
                 resultados.append(
                     replace(
                         fila,
@@ -132,7 +133,7 @@ def _telefonos(contacto: dict) -> set[str | None]:
     }
 
 
-def _links_guardados(lead: dict) -> tuple[str, ...]:
+def _valores_guardados(lead: dict) -> tuple[str, ...]:
     return tuple(
         valor["value"]
         for campo in lead.get("custom_fields_values") or []
@@ -149,6 +150,7 @@ class PedidoKommo:
     cliente: str | None
     telefono: str | None
     url: str | None
+    franja: str
     telefono_repetido: bool = False
 
 
@@ -158,6 +160,7 @@ class FilaKommo:
     comprobante: str
     cliente: str | None
     url: str | None
+    valor: str | None
     estado: str = "omitido"
     detalle: str = ""
     lead_id: int | None = None
@@ -191,7 +194,8 @@ def preparar(kommo: Kommo, pedidos: list[PedidoKommo]) -> list[FilaKommo]:
 def _resolver(
     pedido: PedidoKommo, contactos: list[dict], por_contacto: dict[int, set[int]], leads: dict
 ) -> FilaKommo:
-    fila = FilaKommo(pedido.parada_id, pedido.comprobante, pedido.cliente, pedido.url)
+    valor = f"{pedido.url} {pedido.franja}" if pedido.url else None
+    fila = FilaKommo(pedido.parada_id, pedido.comprobante, pedido.cliente, pedido.url, valor)
     if not pedido.url:
         return replace(fila, detalle="Sin link vigente para esta parada.")
     if not pedido.telefono:
@@ -236,16 +240,27 @@ def _resolver(
         return replace(fila, detalle="No se pudo verificar el estado del lead.")
     if elegido["status_id"] == 143:
         return replace(fila, detalle="El lead del comprobante está cerrado como perdido.")
-    anteriores = _links_guardados(elegido)
+    anteriores = _valores_guardados(elegido)
     fila = replace(
         fila, lead_id=elegido["id"], lead_nombre=elegido.get("name"), valores_anteriores=anteriores
     )
-    if anteriores == (pedido.url,):
-        return replace(fila, estado="sin_cambios", detalle="Ya tiene este link.")
+    if anteriores == (valor,):
+        return replace(fila, estado="sin_cambios", detalle="Ya tiene este link y esta franja.")
+    if len(anteriores) == 1 and _mismo_link(anteriores[0], pedido.url):
+        return replace(fila, estado="listo", detalle="Actualiza la franja del mismo link.")
     if anteriores and not exactos:
         return replace(fila, detalle="El lead ya tiene otro link y falta confirmar el comprobante.")
     return replace(
         fila, estado="listo", detalle="Reemplaza el link anterior." if anteriores else ""
+    )
+
+
+def _mismo_link(valor: str, url: str) -> bool:
+    if not isinstance(valor, str):
+        return False
+    partes = valor.split(maxsplit=1)
+    return partes == [url] or (
+        len(partes) == 2 and partes[0] == url and _FRANJA_GUARDADA.fullmatch(partes[1]) is not None
     )
 
 

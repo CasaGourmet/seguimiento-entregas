@@ -238,7 +238,9 @@ class Parada(Base):
     kommo_huella_verificada: Mapped[str | None] = mapped_column(
         String(64), nullable=True, info={"purgable": True}
     )
-    kommo_verificado_en: Mapped[datetime | None] = mapped_column(FechaHoraUTC, nullable=True)
+    kommo_verificado_en: Mapped[datetime | None] = mapped_column(
+        FechaHoraUTC, nullable=True, info={"purgable": True}
+    )
     kommo_no_sincronizado: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
     )

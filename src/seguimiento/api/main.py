@@ -16,6 +16,7 @@ from seguimiento.api.cobros import pagina as cobros_pagina
 from seguimiento.api.cobros import router as cobros
 from seguimiento.api.importacion import pagina as importacion_pagina
 from seguimiento.api.importacion import router as importacion
+from seguimiento.api.kommo import router as kommo
 from seguimiento.api.links import panel as links_panel
 from seguimiento.api.links import repartidor as links_repartidor
 from seguimiento.api.logs import proteger_logs
@@ -49,6 +50,7 @@ app.include_router(seguimiento_panel, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion, dependencies=[Depends(exigir_sesion_api)])
 app.include_router(importacion_pagina)  # la pantalla redirige al login si no hay sesión
 app.include_router(tablero, dependencies=[Depends(exigir_sesion_api)])
+app.include_router(kommo)
 app.include_router(tablero_pagina)  # idem: sin sesión redirige al login
 app.include_router(avisos, dependencies=[Depends(exigir_sesion_api)])  # HU-13
 app.include_router(busqueda, dependencies=[Depends(exigir_sesion_api)])  # HU-15

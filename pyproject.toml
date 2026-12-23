@@ -13,13 +13,13 @@ dependencies = [
     "argon2-cffi>=23.1,<26",  # hash de contraseñas Argon2id (RNF-16)
     "python-multipart>=0.0.20,<1",  # formularios del login y subida del Excel
     "openpyxl>=3.1,<4",  # lectura de la hoja de ruta .xlsx (HU-02)
+    "httpx>=0.28,<1",  # cliente de la API de Kommo y TestClient de FastAPI
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3,<10",
     "pytest-cov>=6.0,<8",
-    "httpx>=0.28,<1",
     "ruff>=0.8,<1",
     "pip-audit>=2.7,<3",
 ]

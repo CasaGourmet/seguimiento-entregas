@@ -86,15 +86,8 @@ def _link_de_otro_dia(sesion: Session, parada_id: int, ahora: datetime) -> LinkA
     return None
 
 
-def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:
-    """El link vigente de la parada; si no tiene, crea uno (RN-15). Un link por parada.
-
-    Lo usa el panel (y después el aviso de HU-13): mandar el aviso dos veces no cambia el link
-    que el cliente ya tiene. Si el pedido ya tenía link en una parada que se cayó (quitada o no
-    entregada), se reutiliza ese (RN-22).
-    """
-    if sesion.get(Parada, parada_id) is None:
-        raise LookupError(f"No existe la parada {parada_id}")
+def link_vigente_de_parada(sesion: Session, parada_id: int, ahora: datetime) -> LinkAcceso | None:
+    """Consulta el link vigente de la parada sin crearlo ni moverlo."""
     existentes = sesion.scalars(
         select(LinkAcceso)
         .where(LinkAcceso.tipo == TipoLink.SEGUIMIENTO, LinkAcceso.parada_id == parada_id)
@@ -102,7 +95,17 @@ def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> Lin
     )
     for link in existentes:
         if _vigente(sesion, link, ahora):
-            return LinkDeSeguimiento(link=link, creado=False)
+            return link
+    return None
+
+
+def link_de_seguimiento(sesion: Session, parada_id: int, ahora: datetime) -> LinkDeSeguimiento:
+    """Reutiliza el link vigente de la parada o del mismo pedido y, si falta, lo crea."""
+    if sesion.get(Parada, parada_id) is None:
+        raise LookupError(f"No existe la parada {parada_id}")
+    vigente = link_vigente_de_parada(sesion, parada_id, ahora)
+    if vigente is not None:
+        return LinkDeSeguimiento(link=vigente, creado=False)
     movido = _link_de_otro_dia(sesion, parada_id, ahora)
     if movido is not None:
         return LinkDeSeguimiento(link=movido, creado=False)

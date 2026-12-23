@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +18,7 @@ class Settings(BaseSettings):
 
     # Dirección pública de la app: con ella se arman los links que se mandan por WhatsApp.
     base_publica: str = "http://localhost:8000"
+    kommo_access_token: SecretStr = SecretStr("")
     # WhatsApp de consultas de Casa Gourmet: el botón "Escribinos por WhatsApp" de la página del
     # cliente (UX-03). Cualquier formato de teléfono argentino. Vacío o inválido = sin botón.
     whatsapp_consultas: str = ""

@@ -1,0 +1,327 @@
+"""Sincronización manual con Kommo simulado; jamás se llama a la cuenta real."""
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from seguimiento.api import acceso
+from seguimiento.api import kommo as api
+from seguimiento.api.main import app
+from seguimiento.dominio.entidades import EstadoParada, TipoLink
+from seguimiento.infra import kommo as integracion
+from seguimiento.infra.config import Settings
+from seguimiento.infra.db import get_session
+from seguimiento.infra.kommo import CAMPO_SEGUIMIENTO, PedidoKommo
+from seguimiento.infra.modelos import LinkAcceso, Parada, Pedido, Ruta
+
+RUTA = "/api/panel/tablero/rutas/1/kommo"
+HOY = datetime(2026, 12, 23, 15, tzinfo=UTC)
+BASE = "https://seguimiento.ejemplo.test"
+LLAMADAS = 120
+
+
+def pedido(n=1, telefono=None, **datos):
+    return PedidoKommo(
+        n,
+        f"FA9999-{n:08}",
+        f"Cliente de prueba {n}",
+        telefono or f"115550{n:04}",
+        f"{BASE}/s/link-ficticio-{n:08}",
+        **datos,
+    )
+
+
+class KommoFicticio:
+    def __init__(self):
+        self.contactos = {}
+        self.leads = {}
+        self.escrituras = []
+        self.error_en_lote = None
+        self.segunda_pagina = {}
+        self.consultas = []
+
+    def agregar(self, p, *, contacto_id=None, lead_id=None, **campos):
+        cid = contacto_id or p.parada_id
+        lid = lead_id or p.parada_id + 1000
+        contacto = {
+            "id": cid,
+            "custom_fields_values": [
+                {
+                    "field_code": "PHONE",
+                    "values": [{"value": f"+54 9 ({p.telefono[:2]}) {p.telefono[2:]}"}],
+                }
+            ],
+            "_embedded": {"leads": [{"id": lid}]},
+        }
+        self.contactos.setdefault(p.telefono, []).append(contacto)
+        self.leads[lid] = {
+            "id": lid,
+            "name": p.comprobante,
+            "status_id": 900,
+            "_embedded": {"contacts": [{"id": cid}]},
+            **campos,
+        }
+        return self.leads[lid]
+
+    def responder(self, req):
+        assert req.headers["Authorization"] == "Bearer token-ficticio"
+        assert req.url.host == "casagourmetonline.kommo.com"
+        clave = req.method, req.url.path
+        self.consultas.append(clave)
+        if clave == ("GET", "/api/v4/contacts"):
+            telefono = req.url.params["query"]
+            if req.url.params["page"] == "2":
+                return httpx.Response(
+                    200,
+                    json={
+                        "_embedded": {
+                            "contacts": self.segunda_pagina[telefono],
+                        }
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "_embedded": {"contacts": self.contactos.get(telefono, [])},
+                    "_links": {"next": {"href": "/api/v4/contacts?page=2"}}
+                    if telefono in self.segunda_pagina
+                    else {},
+                },
+            )
+        if clave == ("GET", "/api/v4/leads"):
+            assert req.url.params["with"] == "contacts"
+            ids = map(int, req.url.params.get_list("filter[id][]"))
+            return httpx.Response(
+                200,
+                json={
+                    "_embedded": {
+                        "leads": [self.leads[id_] for id_ in ids if id_ in self.leads],
+                    }
+                },
+            )
+        assert clave == ("PATCH", "/api/v4/leads")
+        cambios = json.loads(req.content)
+        self.escrituras.append(cambios)
+        if self.error_en_lote == len(self.escrituras):
+            return httpx.Response(429)
+        for cambio in cambios:
+            assert set(cambio) == {"id", "custom_fields_values"}
+            (campo,) = cambio["custom_fields_values"]
+            assert set(campo) == {"field_id", "values"}
+            assert campo["field_id"] == CAMPO_SEGUIMIENTO
+            anterior = self.leads[cambio["id"]].get("custom_fields_values", [])
+            self.leads[cambio["id"]]["custom_fields_values"] = [
+                c for c in anterior if c["field_id"] != CAMPO_SEGUIMIENTO
+            ] + [campo]
+        return httpx.Response(200, json={"_embedded": {"leads": cambios}})
+
+
+@pytest.fixture
+def simulado(monkeypatch):
+    kommo = KommoFicticio()
+    monkeypatch.setattr(integracion, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        api,
+        "get_settings",
+        lambda: Settings(
+            database_url="postgresql+psycopg://no-conectar/postgres",
+            kommo_access_token="token-ficticio",
+            base_publica=BASE,
+        ),
+    )
+    monkeypatch.setattr(
+        api,
+        "_cliente_kommo",
+        lambda token: httpx.Client(
+            base_url=integracion.BASE_KOMMO,
+            transport=httpx.MockTransport(kommo.responder),
+            headers={"Authorization": f"Bearer {token}"},
+        ),
+    )
+    return kommo
+
+
+@pytest.fixture
+def panel(monkeypatch) -> Iterator[TestClient]:
+    def sesion_ficticia(_sesion, token, _ahora):
+        if token in ("sesion-de-prueba", "otra-sesion"):
+            return SimpleNamespace(id=1), SimpleNamespace(csrf="csrf-de-prueba")
+        return None
+
+    monkeypatch.setattr(acceso, "_sesion_de", sesion_ficticia)
+    app.dependency_overrides[get_session] = lambda: None
+    app.dependency_overrides[acceso.reloj] = lambda: HOY
+    try:
+        with TestClient(app, headers={"X-CSRF-Token": "csrf-de-prueba"}) as cliente:
+            cliente.cookies.set("sesion", "sesion-de-prueba")
+            yield cliente
+    finally:
+        app.dependency_overrides.clear()
+
+
+def _previa(panel, ruta=RUTA):
+    resp = panel.post(ruta + "/vista-previa")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["Cache-Control"] == "no-store"
+    return resp.json()
+
+
+def test_120_pedidos_reutilizan_el_link_y_solo_escriben_el_campo_confirmado(
+    panel, simulado, monkeypatch
+):
+    pedidos = [pedido(n) for n in range(1, LLAMADAS + 1)]
+    monkeypatch.setattr(api, "_pedidos", lambda *_: pedidos)
+    ajeno = {"field_id": 321, "values": [{"value": "dato ficticio"}]}
+    for p in pedidos:
+        simulado.agregar(p, custom_fields_values=[ajeno])
+    previa = _previa(panel)
+    assert len(previa["filas"]) == LLAMADAS
+    assert all(f["estado"] == "listo" for f in previa["filas"])
+    assert [f["url"] for f in previa["filas"]] == [p.url for p in pedidos]
+    assert simulado.escrituras == []
+    resp = panel.post(RUTA + "/confirmar", json=previa["confirmacion"])
+    assert resp.status_code == 200, resp.text
+    assert all(f["estado"] == "actualizado" for f in resp.json()["filas"])
+    assert [len(lote) for lote in simulado.escrituras] == [25, 25, 25, 25, 20]
+    for p in pedidos:
+        assert simulado.leads[1000 + p.parada_id]["custom_fields_values"] == [
+            ajeno,
+            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": p.url}]},
+        ]
+    siguiente = _previa(panel)
+    assert not siguiente["confirmacion"]
+    assert all(f["estado"] == "sin_cambios" for f in siguiente["filas"])
+
+
+def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simulado, monkeypatch):
+    uno, dos, tres, cuatro, cinco = [pedido(n) for n in range(1, 6)]
+    p = pedido(6, telefono=uno.telefono, telefono_repetido=True)
+    q = pedido(7, telefono=uno.telefono, telefono_repetido=True)
+    sin_link = PedidoKommo(8, "FA9999-00000008", "Sin link", "1155500077", None)
+    monkeypatch.setattr(api, "_pedidos", lambda *_: [uno, dos, tres, cuatro, cinco, p, q, sin_link])
+    simulado.agregar(uno, name="Lead sin comprobante")
+    lead_p = simulado.agregar(p, contacto_id=1, status_id=142)
+    lead_q = simulado.agregar(q, contacto_id=1, name=f"Pedido {q.comprobante}")
+    contactos = simulado.contactos[uno.telefono]
+    contactos[0]["_embedded"]["leads"] += [{"id": lead_p["id"]}, {"id": lead_q["id"]}]
+    simulado.contactos[uno.telefono] = contactos[:1]
+    simulado.agregar(dos)
+    simulado.agregar(dos, contacto_id=222, lead_id=2222)
+    simulado.segunda_pagina[dos.telefono] = [simulado.contactos[dos.telefono].pop()]
+    simulado.agregar(
+        tres,
+        name="Lead sin comprobante",
+        custom_fields_values=[
+            {"field_id": CAMPO_SEGUIMIENTO, "values": [{"value": BASE + "/s/otro-pedido"}]},
+        ],
+    )
+    simulado.agregar(cuatro, name=pedido(9).comprobante)
+    contacto_parcial = simulado.contactos[cuatro.telefono][0]
+    simulado.contactos[cinco.telefono] = [contacto_parcial]
+    previa = _previa(panel)
+    assert [f["estado"] for f in previa["filas"]] == [
+        "omitido",
+        "omitido",
+        "omitido",
+        "omitido",
+        "omitido",
+        "listo",
+        "listo",
+        "omitido",
+    ]
+    assert "varios contactos" in previa["filas"][1]["detalle"]
+    assert "ya tiene otro link" in previa["filas"][2]["detalle"]
+    assert "otro comprobante" in previa["filas"][3]["detalle"]
+    assert "Sin link vigente" in previa["filas"][7]["detalle"]
+    assert simulado.escrituras == []
+    resp = panel.post(RUTA + "/confirmar", json=previa["confirmacion"])
+    assert resp.status_code == 200, resp.text
+    assert [c["id"] for c in simulado.escrituras[0]] == [1006, 1007]
+
+
+def test_exige_sesion_csrf_y_previa_vigente_de_la_misma_ruta_y_sesion(panel, simulado, monkeypatch):
+    p = pedido()
+    simulado.agregar(p)
+    monkeypatch.setattr(api, "_pedidos", lambda *_: [p])
+    previa = _previa(panel)["confirmacion"]
+    assert panel.post(RUTA + "/confirmar").status_code == 422
+    assert (
+        panel.post(RUTA + "/confirmar", json=previa, headers={"X-CSRF-Token": ""}).status_code
+        == 403
+    )
+    assert panel.post(RUTA.replace("/1/", "/2/") + "/confirmar", json=previa).status_code == 409
+    panel.cookies.set("sesion", "otra-sesion")
+    assert panel.post(RUTA + "/confirmar", json=previa).status_code == 409
+    panel.cookies.clear()
+    assert panel.post(RUTA + "/confirmar", json=previa).status_code == 401
+    assert panel.post(RUTA + "/vista-previa").status_code == 401
+    panel.cookies.set("sesion", "sesion-de-prueba")
+    assert panel.post(RUTA + "/confirmar", json={**previa, "vence": 1}).status_code == 409
+    simulado.leads[1001]["name"] = "Nombre cambiado"
+    assert panel.post(RUTA + "/confirmar", json=previa).status_code == 409
+    assert simulado.escrituras == []
+
+
+def test_no_reintenta_escrituras_y_reporta_resultados_parciales(panel, simulado, monkeypatch):
+    pedidos = [pedido(n) for n in range(1, 52)]
+    monkeypatch.setattr(api, "_pedidos", lambda *_: pedidos)
+    for p in pedidos:
+        simulado.agregar(p)
+    previa = _previa(panel)
+    simulado.error_en_lote = 2
+    resp = panel.post(RUTA + "/confirmar", json=previa["confirmacion"])
+    assert resp.status_code == 200, resp.text
+    estados = [f["estado"] for f in resp.json()["filas"]]
+    assert estados == ["actualizado"] * 25 + ["sin_confirmar"] * 25 + ["pendiente"]
+    assert len(simulado.escrituras) == 2
+
+
+@pytest.mark.integracion
+def test_vista_previa_lee_los_links_vigentes_en_postgres(panel, simulado, engine: Engine):
+    def sesion():
+        with Session(engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = sesion
+    p = pedido()
+    simulado.agregar(p, name="Lead abierto sin comprobante")
+    with Session(engine) as s:
+        ruta = Ruta(fecha=date(2026, 12, 23), repartidor="Ruta ficticia")
+        otra = Ruta(fecha=ruta.fecha, repartidor="Otra ruta ficticia")
+        s.add_all([ruta, otra])
+        s.flush()
+        ruta_id = ruta.id
+        token = "tokenExistenteDePrueba123"
+        for n, destino, estado in (
+            (1, ruta, EstadoParada.PROGRAMADA),
+            (2, ruta, EstadoParada.PROGRAMADA),
+            (3, ruta, EstadoParada.QUITADA),
+            (4, otra, EstadoParada.PROGRAMADA),
+        ):
+            cliente = Pedido(
+                comprobante=pedido(n).comprobante, telefono=p.telefono if n in (1, 4) else None
+            )
+            s.add(cliente)
+            s.flush()
+            parada = Parada(ruta_id=destino.id, pedido_id=cliente.id, orden=n, estado=estado)
+            s.add(parada)
+            s.flush()
+            if n == 1:
+                s.add(LinkAcceso(tipo=TipoLink.SEGUIMIENTO, parada_id=parada.id, token=token))
+        s.commit()
+    previa = _previa(panel, RUTA.replace("/1/", f"/{ruta_id}/"))
+    assert len(previa["filas"]) == 2
+    primera, segunda = previa["filas"]
+    assert primera["url"] == f"{BASE}/s/{token}"
+    assert primera["estado"] == "omitido"  # El mismo teléfono tiene un pedido en otra ruta.
+    assert segunda["url"] is None
+    assert simulado.escrituras == []
+    with Session(engine) as s:
+        assert s.scalar(select(func.count()).select_from(LinkAcceso)) == 1

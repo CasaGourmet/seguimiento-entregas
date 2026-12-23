@@ -246,7 +246,27 @@ _PAGINA = """<h1>Tablero del día</h1>
 </div>
 </div>
 <div id="rutas"><p class="vacio">Cargando tablero…</p></div>
+<dialog id="kommo-dialogo" aria-labelledby="kommo-titulo">
+<h2 id="kommo-titulo">Sincronizar con Kommo</h2>
+<p id="kommo-ruta"></p>
+<p>Revisá el lead y el link de cada pedido antes de actualizar.</p>
+<p id="kommo-estado" role="status"></p>
+<div id="kommo-tabla" hidden>
+<table>
+<thead><tr><th>Pedido</th><th>Lead de Kommo</th><th>Link</th><th>Resultado</th></tr></thead>
+<tbody id="kommo-filas"></tbody>
+</table>
+</div>
+<form method="dialog" class="acciones">
+<button id="kommo-cerrar">Cerrar</button>
+<button id="kommo-confirmar" type="button" class="primario" hidden></button>
+</form>
+</dialog>
 <style>
+#kommo-dialogo{width:min(56rem,88vw);max-height:86vh;border:1px solid #ccc;border-radius:8px}
+#kommo-dialogo::backdrop{background:#0008}
+#kommo-tabla{overflow:auto;max-height:53vh}
+#kommo-tabla td{overflow-wrap:anywhere;vertical-align:top;white-space:normal}
 body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
 .barra{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .barra label{margin:0}.barra input{width:auto;padding:.3rem}
@@ -865,6 +885,86 @@ async function cerrarRuta(ruta) {
     dibujar(ultimosDatos);
   }
 }
+const estadosKommo = {
+  listo: 'Listo para sincronizar', omitido: 'Omitido', sin_cambios: 'Sin cambios',
+  actualizado: 'Actualizado', sin_confirmar: 'Sin confirmar', pendiente: 'Pendiente',
+};
+function mostrarFilasKommo(filas) {
+  const conteo = {};
+  const tabla = $('kommo-filas');
+  tabla.replaceChildren();
+  for (const f of filas) {
+    conteo[f.estado] = (conteo[f.estado] || 0) + 1;
+    const fila = el('tr');
+    const pedido = el('td', f.comprobante);
+    if (f.cliente) pedido.appendChild(el('div', f.cliente));
+    const lead = el('td', f.lead_id ? `#${f.lead_id} · ${f.lead_nombre || 'Lead'}` : '—');
+    const link = el('td', f.url || '—');
+    const estado = el('td', estadosKommo[f.estado]);
+    if (f.detalle) estado.appendChild(el('div', f.detalle));
+    fila.append(pedido, lead, link, estado);
+    tabla.appendChild(fila);
+  }
+  $('kommo-tabla').hidden = !filas.length;
+  $('kommo-estado').textContent = filas.length
+    ? Object.entries(estadosKommo).filter(([id]) => conteo[id])
+      .map(([id, texto]) => `${texto} (${conteo[id]})`).join(' · ')
+    : 'Esta ruta no tiene paradas para sincronizar.';
+}
+async function operarKommo(ruta, confirmacion) {
+  const aceptar = $('kommo-confirmar');
+  const cerrar = $('kommo-cerrar');
+  aceptar.hidden = true;
+  aceptar.onclick = null;
+  cerrar.disabled = true;
+  $('kommo-tabla').hidden = true;
+  $('kommo-filas').replaceChildren();
+  $('kommo-estado').textContent = confirmacion
+    ? 'Verificando coincidencias y sincronizando…'
+    : 'Buscando coincidencias en Kommo…';
+  let error = confirmacion
+    ? 'No se recibió el resultado. Abrí otra vista previa para comprobar qué se guardó.'
+    : 'No se pudo consultar Kommo. Volvé a intentar.';
+  try {
+    const resp = await fetch(
+      `/api/panel/tablero/rutas/${ruta.id}/kommo/${confirmacion ? 'confirmar' : 'vista-previa'}`,
+      {
+        method: 'POST', cache: 'no-store',
+        headers: {'X-CSRF-Token': csrf, 'Content-Type': 'application/json'},
+        body: confirmacion ? JSON.stringify(confirmacion) : undefined,
+      }
+    );
+    if (resp.status === 401) { location.href = '/login'; return; }
+    const datos = await resp.json();
+    if (!resp.ok) {
+      if (typeof datos.detail === 'string') error = datos.detail;
+      throw new Error();
+    }
+    mostrarFilasKommo(datos.filas);
+    if (datos.confirmacion) {
+      const cantidad = datos.filas.filter((f) => f.estado === 'listo').length;
+      aceptar.textContent = cantidad === 1 ? 'Actualizar 1 lead' : `Actualizar ${cantidad} leads`;
+      aceptar.onclick = () => operarKommo(ruta, datos.confirmacion);
+      aceptar.hidden = false;
+    }
+  } catch {
+    $('kommo-estado').textContent = error;
+  } finally {
+    cerrar.disabled = false;
+  }
+}
+function abrirKommo(ruta) {
+  $('kommo-ruta').textContent = `${ruta.repartidor} · ${ultimosDatos.fecha_texto}`;
+  $('kommo-dialogo').showModal();
+  operarKommo(ruta);
+}
+$('kommo-dialogo').addEventListener('cancel', (evento) => {
+  if ($('kommo-cerrar').disabled) evento.preventDefault();
+});
+$('kommo-dialogo').addEventListener('close', () => {
+  $('kommo-confirmar').onclick = null;
+  $('kommo-filas').replaceChildren();
+});
 function dibujarRuta(r) {
   const s = el('section');
   const cab = el('div', null, 'ruta-cab');
@@ -878,6 +978,7 @@ function dibujarRuta(r) {
   if (r.aviso_ordenes) s.appendChild(el('p', r.aviso_ordenes, 'aviso-orden'));
   s.appendChild(dibujarLink(r));
   const acciones = el('div', null, 'acciones');
+  acciones.appendChild(boton('Sincronizar con Kommo', '', () => abrirKommo(r)));
   if (r.estado === 'PROGRAMADA') {
     const saliendo = enCurso.has(`salida-${r.id}`);
     acciones.appendChild(boton(saliendo ? 'Registrando salida…' : 'Marcar que salió la ruta',

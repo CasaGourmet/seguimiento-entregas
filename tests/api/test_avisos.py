@@ -308,9 +308,9 @@ def test_preparacion_el_dia_anterior_manda_el_link_sin_horario(
     assert vista["fecha"] == "20/11/2026"
     assert vista["franja"] is None
 
-    assert "Avisos de preparación" in cliente.get("/tablero").text
     tablero = cliente.get("/api/panel/tablero?fecha=2026-11-20").json()["rutas"][0]
     assert tablero["paradas"][0]["aviso"] == "ENVIADO"
+    assert tablero["paradas"][0]["aviso_pendiente"] is False
     assert tablero["avisos_pendientes"] == 0
 
 

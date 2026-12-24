@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Casa Gourmet - Preparar aviso en Kommo
 // @namespace    https://github.com/CasaGourmet/seguimiento-entregas
-// @version      1.0.0
+// @version      1.0.1
 // @description  Escribe el atajo de la plantilla en el chat elegido por el operador.
 // @match        https://casagourmetonline.kommo.com/leads/detail/*
 // @match        https://casagourmetonline.kommo.com/chats/*/leads/detail/*
@@ -59,7 +59,11 @@
     if (tieneBorrador(editor)) return;
     if (document.activeElement !== editor && !editor.contains(document.activeElement)) return;
     // La inserción nativa genera el evento de edición y permite deshacer con Ctrl+Z.
-    document.execCommand('insertText', false, comando);
+    if (!document.execCommand('insertText', false, comando)) return;
+    // Kommo abre las sugerencias al soltar la última tecla del atajo.
+    editor.dispatchEvent(new KeyboardEvent('keyup', {
+      key: 'o', code: 'KeyO', keyCode: 79, which: 79, bubbles: true,
+    }));
   }
 
   document.addEventListener('click', preparar, true);

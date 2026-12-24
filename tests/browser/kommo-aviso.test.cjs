@@ -9,14 +9,22 @@ const script = readFileSync(resolve(root, 'extensions/kommo-aviso/kommo-aviso.us
 const lead = 'https://casagourmetonline.kommo.com/leads/detail/123';
 const marca = '#cg-preparar-aviso';
 
-function kommo({url = lead + marca, borrador = '', tipo = 'Chat para', campo = 'textarea'} = {}) {
+function kommo({
+  url = lead + marca, borrador = '', tipo = 'Chat para', campo = 'textarea', sePuedeInsertar = true,
+} = {}) {
   class Editor {
     constructor() {
       this.value = campo === 'textarea' ? borrador : undefined;
       this.textContent = campo === 'textarea' ? '' : borrador;
     }
     closest(selector) {
-      return selector === '.feed-compose' ? {innerText: tipo} : this;
+      return selector === '.feed-compose' ? {
+        innerText: tipo,
+        querySelector(selector) {
+          assert.equal(selector, '.feed-compose__quick-actions-wrapper');
+          return {getClientRects: () => [1], click: () => acciones.push('abrir selector')};
+        },
+      } : this;
     }
     getClientRects() { return [1]; }
     matches(selector) { return selector === campo; }
@@ -30,10 +38,15 @@ function kommo({url = lead + marca, borrador = '', tipo = 'Chat para', campo = '
     activeElement: editor,
     addEventListener: (nombre, fn) => escucha.set(nombre, fn),
     removeEventListener: (nombre) => escucha.delete(nombre),
-    execCommand: (...argumentos) => acciones.push(argumentos),
+    execCommand: (...argumentos) => {
+      acciones.push(argumentos);
+      if (sePuedeInsertar) editor.value = argumentos[2];
+      return sePuedeInsertar;
+    },
   };
   vm.runInNewContext(script, {
     Element: Editor,
+    setTimeout: fn => fn(),
     location,
     document,
     history: {replaceState: (_estado, _titulo, url) => {
@@ -55,8 +68,17 @@ test('el atajo se escribe solo en el chat elegido y una sola vez', () => {
   e.location.pathname = '/chats/456/leads/detail/123';
   e.clic();
   e.clic();
-  assert.deepEqual(e.acciones, [['insertText', false, '/link seguimiento']]);
+  assert.deepEqual(e.acciones, [
+    ['insertText', false, '/link seguimiento'],
+    'abrir selector',
+  ]);
   assert.equal(e.location.hash, '');
+});
+
+test('no solicita sugerencias si no se pudo insertar el atajo', () => {
+  const e = kommo({sePuedeInsertar: false});
+  e.clic();
+  assert.deepEqual(e.acciones, [['insertText', false, '/link seguimiento']]);
 });
 
 test('preserva borradores en editores de texto y enriquecidos', () => {

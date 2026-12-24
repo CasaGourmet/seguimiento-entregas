@@ -471,6 +471,37 @@ def test_la_pantalla_del_tablero_trae_los_avisos(cliente: TestClient) -> None:
         assert texto in html
 
 
+def test_confirmar_kommo_registra_una_sola_vez_con_sesion_y_csrf(
+    cliente: TestClient, engine: Engine
+) -> None:
+    (pc, mayorista) = crear_ruta(
+        engine,
+        [
+            {"tipo_cliente": TipoCliente.CONSUMIDOR_FINAL},
+            {"tipo_cliente": TipoCliente.MAYORISTA},
+        ],
+    )
+    url = f"/api/panel/avisos/paradas/{pc}/confirmar-kommo"
+    assert cliente.post(url).status_code in (401, 403)
+    csrf = entrar(cliente)
+    assert cliente.post(url).status_code == 403
+    assert (
+        cliente.post(
+            f"/api/panel/avisos/paradas/{mayorista}/confirmar-kommo", headers=csrf
+        ).status_code
+        == 409
+    )
+    assert pendientes(cliente, ruta_de(engine, pc)) == [pc, mayorista]
+    assert cliente.post(url, headers=csrf).status_code == 204
+    assert cliente.post(url, headers=csrf).status_code == 409
+    assert pendientes(cliente, ruta_de(engine, pc)) == [mayorista]
+    with Session(engine) as sesion:
+        parada = sesion.get_one(Parada, pc)
+        assert parada.aviso_enviado_en == AHORA
+        assert parada.aviso_enviado_por == sesion.scalars(select(Usuario.id)).one()
+        assert sesion.scalars(select(LinkAcceso).where(LinkAcceso.parada_id == pc)).first() is None
+
+
 def _mensaje(cliente: TestClient, parada_id: int, csrf: dict[str, str] | None = None) -> Any:
     return cliente.post(f"/api/panel/avisos/paradas/{parada_id}/mensaje", headers=csrf or {})
 

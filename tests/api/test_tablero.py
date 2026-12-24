@@ -775,8 +775,9 @@ def test_el_estado_de_cada_parada_es_una_etiqueta_con_simbolo(cliente: TestClien
 def test_los_avisos_pendientes_se_manejan_en_un_solo_lugar(cliente: TestClient) -> None:
     entrar(cliente)
     pagina = cliente.get("/tablero").text
-    assert "tabla-noavisar" not in pagina  # la tabla ya no repite "No avisar"
+    assert "dibujarAvisos" not in pagina
     assert "Avisos pendientes" in pagina and "No avisar" in pagina
+    assert "Preparar aviso en Kommo" in pagina and "Registrar envío" in pagina
 
 
 def test_la_tabla_se_lee_en_el_celular(cliente: TestClient) -> None:

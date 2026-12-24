@@ -1133,9 +1133,11 @@ function dibujar(d) {
     d.fecha, d.rutas, d.resumen_dia, grupoElegido, [...enCurso].sort(), [...linksEnCurso].sort(),
     [...linksVisibles], [...mensajesLink],
   ]);
+  if (d.fecha === $('fecha').value && (firma !== ultimaFirma || $('resumen-dia').hidden)) {
+    dibujarResumen(d);
+  }
   if (firma === ultimaFirma) return;
   ultimaFirma = firma;
-  dibujarResumen(d);
   const activo = document.activeElement;
   const foco = activo && activo.dataset ? activo.dataset.clave : null;
   const caja = $('rutas');
@@ -1152,8 +1154,11 @@ function dibujar(d) {
 }
 async function cargar() {
   const carga = ++ultimaCarga;
+  const fecha = $('fecha').value;
+  if (ultimosDatos?.fecha !== fecha) $('resumen-dia').hidden = true;
+  if (!fecha) return;
   try {
-    const r = await fetch('/api/panel/tablero?fecha=' + encodeURIComponent($('fecha').value),
+    const r = await fetch('/api/panel/tablero?fecha=' + encodeURIComponent(fecha),
       { headers: { Accept: 'application/json' }, cache: 'no-store' });
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error(String(r.status));
@@ -1290,7 +1295,7 @@ $('avisos').addEventListener('click', alternarAvisos);
 pintarBotonAvisos();
 const inicial = new URLSearchParams(location.search).get('fecha');
 $('fecha').value = /^\\d{4}-\\d{2}-\\d{2}$/.test(inicial || '') ? inicial : hoy;
-$('fecha').addEventListener('change', () => { if ($('fecha').value) cargar(); });
+$('fecha').addEventListener('change', cargar);
 $('hoy').addEventListener('click', () => { $('fecha').value = hoy; cargar(); });
 $('actualizar').addEventListener('click', cargar);
 $('reintentar').addEventListener('click', cargar);

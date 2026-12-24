@@ -21,7 +21,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
       - run: ruff format --check .
-      - run: node --test tests/browser/whatsapp.test.cjs
+      - run: node --test tests/browser/*.test.cjs
 
   tests:
     name: Tests y cobertura del dominio

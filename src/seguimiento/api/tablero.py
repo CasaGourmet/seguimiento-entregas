@@ -69,7 +69,7 @@ def _hora(valor: time | None) -> str | None:
 
 
 def _aviso_pendiente(ruta: RutaDelDia, p: ParadaDelDia, fecha: date, hoy: date) -> bool:
-    """Va en "Avisos pendientes" (RF-23). Misma regla que `dominio.aviso.es_pendiente`."""
+    """Habilita un aviso en la fila (RF-23). Misma regla que `dominio.aviso.es_pendiente`."""
     if p.aviso is not EstadoAviso.PENDIENTE:
         return False
     tipo = tipo_de_aviso(ruta.estado)
@@ -359,18 +359,11 @@ th{background:#fafafa}
 .t-P,.t-C{color:#1b6e2f}.t-M,.t-R{color:#3b3b8f}
 .t-\\?{color:#8a5a00;border-style:dashed}
 .vacio{color:#555}.aviso-orden{color:#8a5a00;font-size:.88rem}
-.avisos{margin:.3rem .6rem .6rem;padding:.4rem .6rem;border:1px solid #b7d7c0;border-radius:4px;
-  background:#f3faf5}
-.avisos h3{margin:0 0 .3rem;font-size:.95rem}
-.avisos ol{margin:0;padding-left:0;list-style:none}
-.avisos li{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:.3rem 0;
-  border-top:1px solid #dcebe0}
-.avisos li:first-child{border-top:0}
-.avisos button,td button{margin:0;padding:.3rem .8rem;font-size:.88rem;min-height:2.25rem}
-.avisos .enviar{background:#1b6e2f;color:#fff;border:1px solid #1b6e2f;border-radius:3px}
-.avisos .franja{color:#555}
+td button,.preparar-kommo{margin:0;padding:.3rem .8rem;font-size:.88rem;min-height:2.25rem}
+.preparar-kommo{display:inline-flex;align-items:center;border:1px solid currentColor;
+  border-radius:4px;box-sizing:border-box}
 td .a-txt{margin-right:.5rem}
-td .a-botones{display:inline-flex;gap:.5rem}
+td .a-botones{display:inline-flex;gap:.5rem;flex-wrap:wrap}
 .estado-kommo{white-space:normal}
 .estado-kommo time,.estado-kommo a{display:block;font-size:.85rem}
 .link{margin:.3rem .6rem .6rem;padding:.5rem .7rem;border:1px solid #b9cdf0;border-radius:4px;
@@ -685,14 +678,18 @@ async function enviarAviso(p) {
 async function cambiarAviso(p, accion) {
   const pedidos = {
     desmarcar: ['POST', `/api/panel/avisos/paradas/${p.id}/desmarcar`, null],
+    confirmarKommo: ['POST', `/api/panel/avisos/paradas/${p.id}/confirmar-kommo`, null],
     desactivar: ['PUT', `/api/panel/avisos/paradas/${p.id}/activo`, { activo: false }],
     activar: ['PUT', `/api/panel/avisos/paradas/${p.id}/activo`, { activo: true }],
   };
   if (accion === 'desmarcar' && !window.confirm(
     `¿Volver a poner como pendiente el aviso de ${p.cliente || 'esta parada'}? ` +
     'Usalo si el mensaje no llegó a salir.')) return;
+  if (accion === 'confirmarKommo' && !window.confirm(
+    `¿Ya enviaste el aviso de ${p.cliente || 'esta parada'} desde Kommo?`)) return;
   const [metodo, url, cuerpo] = pedidos[accion];
   const clave = `aviso-${p.id}`;
+  if (enCurso.has(clave)) return;
   enCurso.add(clave);
   limpiarMensaje();
   dibujar(ultimosDatos);
@@ -722,41 +719,6 @@ function boton(texto, clase, alTocar, ocupado, clave, etiqueta) {
   if (etiqueta) b.setAttribute('aria-label', etiqueta);
   b.addEventListener('click', alTocar);
   return b;
-}
-function dibujarAvisos(r) {
-  const caja = el('div', null, 'avisos');
-  // Ruta sin salir: aviso de "en preparación" (con el link que después se actualiza solo).
-  // Ruta en camino: aviso de "salió", solo para quien no recibió el de preparación (RN-22).
-  const preparacion = r.estado === 'PROGRAMADA';
-  const titulo = preparacion ? 'Avisos de preparación' : 'Avisos pendientes';
-  caja.setAttribute('aria-label', `${titulo} de ${r.repartidor}`);
-  const pendientes = r.paradas.filter((p) => p.aviso_pendiente);
-  caja.appendChild(el('h3', `${titulo} (${pendientes.length})`));
-  if (preparacion) {
-    caja.appendChild(el('p', 'Avisa que el pedido está en preparación y manda su link de ' +
-      'seguimiento. Es el único mensaje: el link se actualiza solo cuando sale y cuando llega.',
-      'ayuda'));
-  }
-  if (!pendientes.length) {
-    caja.appendChild(el('p', 'No quedan avisos por mandar en esta ruta.', 'vacio'));
-    return caja;
-  }
-  const lista = el('ol');
-  pendientes.forEach((p) => {
-    const li = el('li');
-    const quien = p.cliente || 'esta parada';
-    li.appendChild(el('strong', `${p.orden}.`));
-    li.appendChild(el('span', `${p.cliente || '—'} · ${p.localidad || '—'}`));
-    if (!preparacion) li.appendChild(el('span', p.franja, 'franja'));
-    const ocupado = enCurso.has(`aviso-${p.id}`);
-    li.appendChild(boton('Enviar', 'enviar', () => enviarAviso(p), ocupado,
-      `enviar-${p.id}`, `Enviar aviso a ${quien}`));
-    li.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado,
-      `noavisar-${p.id}`, `No avisar a ${quien}`));
-    lista.appendChild(li);
-  });
-  caja.appendChild(lista);
-  return caja;
 }
 async function copiarDeParada(p, que) {
   // Pide el link de seguimiento de la parada (lo crea si no tenía) y copia solo el link o el
@@ -804,6 +766,9 @@ async function copiarDeParada(p, que) {
     dibujar(ultimosDatos);
   }
 }
+function avisoKommo(p) {
+  return p.grupo === 'AUTOMATICO' && p.kommo.estado === 'VERIFICADO' && p.kommo.url_lead;
+}
 function celdaLink(p) {
   const td = el('td');
   if (!p.link_disponible) { td.appendChild(document.createTextNode('—')); return td; }
@@ -812,7 +777,7 @@ function celdaLink(p) {
   const botones = el('span', null, 'a-botones');
   botones.appendChild(boton('Copiar link', '', () => copiarDeParada(p, 'link'), ocupado,
     `link-${p.id}`, `Copiar el link de ${quien}`));
-  if (p.mensaje_disponible) {
+  if (p.mensaje_disponible && !avisoKommo(p)) {
     botones.appendChild(boton('Copiar mensaje', '', () => copiarDeParada(p, 'mensaje'), ocupado,
       `mensaje-${p.id}`, `Copiar el mensaje de aviso para ${quien}`));
   }
@@ -858,8 +823,29 @@ function celdaAviso(p) {
   } else if (p.aviso === 'DESACTIVADO' && abierta) {
     botones.appendChild(boton('Activar', '', () => cambiarAviso(p, 'activar'), ocupado,
       `activar-${p.id}`, `Activar el aviso de ${quien}`));
+  } else if (p.aviso_pendiente) {
+    const lead = avisoKommo(p);
+    if (lead) {
+      const abrir = el('a', 'Preparar aviso en Kommo', 'preparar-kommo');
+      const url = new URL(lead);
+      url.hash = 'cg-preparar-aviso';
+      abrir.href = url.href;
+      abrir.target = '_blank';
+      abrir.rel = 'noopener noreferrer';
+      abrir.setAttribute('aria-label', `Preparar aviso en Kommo para ${quien}`);
+      abrir.addEventListener('click', () => mostrarMensaje('info',
+        'En Kommo, elegí el chat de WhatsApp y seleccioná «Link Seguimiento». ' +
+        'Después de enviarlo, volvé a la fila y registrá el envío.'));
+      botones.appendChild(abrir);
+      botones.appendChild(boton('Registrar envío', '', () => cambiarAviso(p, 'confirmarKommo'),
+        ocupado, `confirmar-kommo-${p.id}`, `Registrar el envío en Kommo para ${quien}`));
+    } else {
+      botones.appendChild(boton('Abrir WhatsApp', '', () => enviarAviso(p), ocupado,
+        `enviar-${p.id}`, `Abrir WhatsApp para avisar a ${quien}`));
+    }
+    botones.appendChild(boton('No avisar', '', () => cambiarAviso(p, 'desactivar'), ocupado,
+      `noavisar-${p.id}`, `No avisar a ${quien}`));
   }
-  // Los pendientes se mandan o se descartan desde "Avisos pendientes": acá no se repite.
   if (botones.firstChild) td.appendChild(botones);
   return td;
 }
@@ -1067,8 +1053,6 @@ function dibujarRuta(r) {
       `Pasa las ${r.abiertas} paradas abiertas a Entregada y cierra la ruta.`, 'ayuda'));
   }
   if (acciones.firstChild) s.appendChild(acciones);
-  if (r.estado === 'EN_CAMINO' || (r.estado === 'PROGRAMADA' && r.paradas.some(
-    (p) => p.aviso_pendiente || p.aviso === 'ENVIADO'))) s.appendChild(dibujarAvisos(r));
   const t = el('table');
   const encabezado = el('tr', null, 'cabecera');
   COLUMNAS.forEach((h) => encabezado.appendChild(el('th', h)));

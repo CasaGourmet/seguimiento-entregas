@@ -11,6 +11,7 @@ Todo vive detrás de la sesión del panel (RF-01) y los cambios exigen CSRF:
 - `POST /api/panel/avisos/paradas/{id}/mensaje`: devuelve el link de seguimiento y el texto del
   aviso para copiarlos a mano (teléfono faltante o mal cargado). No marca nada como enviado.
 - `POST /api/panel/avisos/paradas/{id}/desmarcar`: vuelve la parada a pendiente (CU-07 FA-1).
+- `POST /api/panel/avisos/paradas/{id}/confirmar-kommo`: registra la confirmación del operador.
 - `PUT  /api/panel/avisos/paradas/{id}/activo`: activa o desactiva el aviso (RF-24).
 """
 
@@ -27,6 +28,7 @@ from seguimiento.infra.servicio_avisos import (
     AvisoNoDisponible,
     avisos_pendientes,
     cambiar_aviso_activo,
+    confirmar_envio_kommo,
     desmarcar_enviado,
     enviar_aviso,
     mensaje_de_parada,
@@ -124,6 +126,21 @@ def post_desmarcar(parada_id: int, sesion: SesionDep) -> None:
     """La parada vuelve a "Avisos pendientes" (CU-07 FA-1)."""
     try:
         desmarcar_enviado(sesion, parada_id)
+        sesion.commit()
+    except LookupError as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except AvisoNoDisponible as error:
+        sesion.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+
+
+@router.post("/paradas/{parada_id}/confirmar-kommo", status_code=status.HTTP_204_NO_CONTENT)
+def post_confirmar_kommo(
+    parada_id: int, sesion: SesionDep, ahora: RelojDep, usuario: UsuarioDep
+) -> None:
+    try:
+        confirmar_envio_kommo(sesion, parada_id, ahora, usuario.id)
         sesion.commit()
     except LookupError as error:
         sesion.rollback()

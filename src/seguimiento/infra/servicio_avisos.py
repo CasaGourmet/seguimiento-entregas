@@ -29,6 +29,7 @@ from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.seguimiento import url_seguimiento
 from seguimiento.dominio.telefono import telefono_whatsapp
 from seguimiento.dominio.tiempo import a_art
+from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.modelos import Parada, Pedido, Ruta
 from seguimiento.infra.servicio_seguimiento import link_de_seguimiento
 
@@ -117,18 +118,7 @@ def avisos_pendientes(sesion: Session, ruta_id: int, ahora: datetime) -> list[Av
     ]
 
 
-def enviar_aviso(
-    sesion: Session, parada_id: int, ahora: datetime, base_publica: str, usuario_id: int | None
-) -> AvisoEnviado:
-    """Arma el aviso (con el link de seguimiento de HU-14) y lo deja registrado como enviado.
-
-    El mensaje lo manda una persona desde WhatsApp: acá solo se devuelve el link de WhatsApp
-    Web. Si la parada ya tenía link vigente se reutiliza, así el cliente no recibe dos links
-    distintos.
-    Ruta sin salir = aviso de "en preparación"; ruta en camino = aviso de "salió" (RN-22).
-    """
-    parada, ruta, pedido = _cargar(sesion, parada_id)
-    hoy = a_art(ahora).date()
+def _tipo_pendiente(parada: Parada, ruta: Ruta, pedido: Pedido, ahora: datetime) -> TipoAviso:
     motivo = motivo_no_avisable(
         estado_ruta=ruta.estado,
         estado_parada=parada.estado,
@@ -136,12 +126,41 @@ def enviar_aviso(
         aviso_activo=parada.aviso_activo,
         enviado=parada.aviso_enviado_en is not None,
         fecha_ruta=ruta.fecha,
-        hoy=hoy,
+        hoy=a_art(ahora).date(),
     )
     if motivo is not None:
         raise AvisoNoDisponible(motivo)
     tipo = tipo_de_aviso(ruta.estado)
     assert tipo is not None  # motivo_no_avisable ya descartó la ruta cerrada
+    return tipo
+
+
+def _registrar_envio(
+    sesion: Session, parada: Parada, ahora: datetime, usuario_id: int | None
+) -> None:
+    parada.aviso_enviado_en = ahora
+    parada.aviso_enviado_por = usuario_id
+    sesion.flush()
+
+
+def confirmar_envio_kommo(
+    sesion: Session, parada_id: int, ahora: datetime, usuario_id: int
+) -> None:
+    """Registra la confirmación explícita del operador después de enviar en Kommo."""
+    parada, ruta, pedido = _cargar(sesion, parada_id)
+    if grupo_de(parada.tipo_cliente) is not GrupoAviso.AUTOMATICO:
+        raise AvisoNoDisponible("Este cliente no usa el flujo de avisos en Kommo")
+    _tipo_pendiente(parada, ruta, pedido, ahora)
+    _registrar_envio(sesion, parada, ahora, usuario_id)
+
+
+def enviar_aviso(
+    sesion: Session, parada_id: int, ahora: datetime, base_publica: str, usuario_id: int | None
+) -> AvisoEnviado:
+    """Prepara el WhatsApp manual y conserva el registro de envío de ese flujo (CU-07)."""
+    parada, ruta, pedido = _cargar(sesion, parada_id)
+    tipo = _tipo_pendiente(parada, ruta, pedido, ahora)
+    hoy = a_art(ahora).date()
     link = url_seguimiento(base_publica, link_de_seguimiento(sesion, parada.id, ahora).link.token)
     nombre = nombre_para_aviso(pedido.nombre)
     if tipo is TipoAviso.PREPARACION:
@@ -154,9 +173,7 @@ def enviar_aviso(
         )
     wa = url_whatsapp(pedido.telefono, texto)
     assert wa is not None  # motivo_no_avisable ya controló el teléfono
-    parada.aviso_enviado_en = ahora
-    parada.aviso_enviado_por = usuario_id
-    sesion.flush()
+    _registrar_envio(sesion, parada, ahora, usuario_id)
     return AvisoEnviado(
         url_whatsapp=wa, url_seguimiento=link, texto=texto, enviado_en=ahora, tipo=tipo
     )

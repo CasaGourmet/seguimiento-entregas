@@ -16,6 +16,7 @@ from seguimiento.api import acceso
 from seguimiento.api import kommo as api
 from seguimiento.api.main import app
 from seguimiento.dominio.entidades import EstadoParada, TipoLink
+from seguimiento.dominio.tipo_cliente import TipoCliente
 from seguimiento.infra import kommo as integracion
 from seguimiento.infra.config import Settings, get_settings
 from seguimiento.infra.db import get_session
@@ -29,6 +30,7 @@ LLAMADAS = 120
 
 
 def pedido(n=1, telefono=None, franja="entre las 11:30 y las 13:30", **datos):
+    datos.setdefault("tipo_cliente", TipoCliente.PARTICULAR)
     return PedidoKommo(
         n,
         f"FA9999-{n:08}",
@@ -243,7 +245,15 @@ def test_omite_ambiguos_y_distingue_comprobantes_del_mismo_contacto(panel, simul
     uno, dos, tres, cuatro, cinco = [pedido(n) for n in range(1, 6)]
     p = pedido(6, telefono=uno.telefono, telefono_repetido=True)
     q = pedido(7, telefono=uno.telefono, telefono_repetido=True)
-    sin_link = PedidoKommo(8, "FA9999-00000008", "Sin link", "1155500077", None, "durante el día")
+    sin_link = PedidoKommo(
+        8,
+        "FA9999-00000008",
+        "Sin link",
+        "1155500077",
+        None,
+        "durante el día",
+        tipo_cliente=TipoCliente.PARTICULAR,
+    )
     monkeypatch.setattr(
         api, "_pedidos", lambda *_, **__: [uno, dos, tres, cuatro, cinco, p, q, sin_link]
     )
@@ -382,6 +392,7 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
                 orden=n,
                 estado=estado,
                 hora_aprox=time(12) if n == 2 else None,
+                tipo_cliente=TipoCliente.PARTICULAR,
             )
             s.add(parada)
             s.flush()
@@ -463,6 +474,33 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert cambio_hora["verificado_en"] == pedido_verificado["kommo"]["verificado_en"]
     assert cambio_hora["url_lead"] == pedido_verificado["kommo"]["url_lead"]
 
+    # Reclasificar no debe destruir la última comprobación ni tocar Kommo.
+    with Session(engine) as s:
+        parada = s.get_one(Parada, paradas[2])
+        parada.tipo_cliente = TipoCliente.MAYORISTA
+        historial = (
+            parada.kommo_lead_id,
+            parada.kommo_identidad,
+            parada.kommo_huella_verificada,
+            parada.kommo_verificado_en,
+            parada.kommo_no_sincronizado,
+        )
+        s.commit()
+    assert tablero()[2]["kommo"]["estado"] == "NO_APLICA"
+    assert _previa(panel, url_ruta)["filas"][1]["estado"] == "no_aplica"
+    with Session(engine) as s:
+        parada = s.get_one(Parada, paradas[2])
+        assert (
+            parada.kommo_lead_id,
+            parada.kommo_identidad,
+            parada.kommo_huella_verificada,
+            parada.kommo_verificado_en,
+            parada.kommo_no_sincronizado,
+        ) == historial
+        parada.tipo_cliente = TipoCliente.PARTICULAR
+        s.commit()
+    assert tablero()[2]["kommo"]["estado"] == "RESINCRONIZAR"
+
     # El valor exacto ya existe en Kommo y la vista previa puede verificarlo por lectura.
     campo = simulado.leads[1002]["custom_fields_values"][0]
     campo["values"] = [{"value": f"{nueva['filas'][1]['url']} entre las 13:30 y las 15:30"}]
@@ -491,3 +529,50 @@ def test_vista_previa_prepara_links_y_confirmar_solo_usa_links_vigentes(
     assert ambiguo["verificado_en"] is not None
     assert ambiguo["url_lead"] is None
     assert len(simulado.escrituras) == 1
+
+
+def test_kommo_solo_consulta_y_actualiza_particulares_y_consumidores(panel, simulado, monkeypatch):
+    tipos = [
+        TipoCliente.PARTICULAR,
+        TipoCliente.CONSUMIDOR_FINAL,
+        TipoCliente.MAYORISTA,
+        TipoCliente.REVENDEDOR,
+        None,
+    ]
+    pedidos = [pedido(n, tipo_cliente=t) for n, t in enumerate(tipos, 1)]
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
+    for p in pedidos:
+        simulado.agregar(p)
+    previa = _previa(panel)
+    assert [f["estado"] for f in previa["filas"]] == [
+        "listo",
+        "listo",
+        "no_aplica",
+        "no_aplica",
+        "sin_clasificar",
+    ]
+    assert simulado.consultas.count(("GET", "/api/v4/contacts")) == 2
+    resp = panel.post(RUTA + "/confirmar", json=previa["confirmacion"])
+    assert resp.status_code == 200
+    assert [f["id"] for lote in simulado.escrituras for f in lote] == [1001, 1002]
+
+
+def test_kommo_sin_clientes_elegibles_no_hace_peticiones(panel, simulado, monkeypatch):
+    pedidos = [
+        pedido(n, tipo_cliente=t)
+        for n, t in enumerate([TipoCliente.MAYORISTA, TipoCliente.REVENDEDOR, None], 1)
+    ]
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
+    previa = _previa(panel)
+    assert previa["confirmacion"] is None
+    assert simulado.consultas == []
+
+
+def test_reclasificar_antes_de_confirmar_invalida_la_firma(panel, simulado, monkeypatch):
+    pedidos = [pedido()]
+    simulado.agregar(pedidos[0])
+    monkeypatch.setattr(api, "_pedidos", lambda *_, **__: pedidos)
+    previa = _previa(panel)
+    pedidos[0] = replace(pedidos[0], tipo_cliente=TipoCliente.REVENDEDOR)
+    assert panel.post(RUTA + "/confirmar", json=previa["confirmacion"]).status_code == 409
+    assert simulado.escrituras == []

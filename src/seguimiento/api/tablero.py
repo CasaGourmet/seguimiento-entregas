@@ -9,6 +9,7 @@ ruta exigen CSRF. Los avisos usan la API de `avisos.py` y el link del repartidor
 trae el token: el link se pide aparte, solo cuando se lo quiere copiar o mandar.
 """
 
+from collections import Counter
 from datetime import date, datetime, time
 from html import escape
 from typing import Annotated, Any
@@ -30,7 +31,8 @@ from seguimiento.dominio.aviso import (
     tipo_de_aviso,
     tipo_de_mensaje,
 )
-from seguimiento.dominio.entidades import EstadoParada, OrigenEvento
+from seguimiento.dominio.cobros import totales
+from seguimiento.dominio.entidades import EstadoParada, FormaPago, OrigenEvento
 from seguimiento.dominio.franja import calcular_franja
 from seguimiento.dominio.links import vencimiento_repartidor
 from seguimiento.dominio.recorrido import NadaParaCerrar, RutaYaSalio
@@ -49,6 +51,7 @@ from seguimiento.dominio.tablero import (
     texto_tipo,
 )
 from seguimiento.dominio.tiempo import a_art
+from seguimiento.dominio.tipo_cliente import GrupoAviso, grupo_de
 from seguimiento.infra.modelos import Usuario
 from seguimiento.infra.servicio_links import links_vigentes_por_ruta
 from seguimiento.infra.servicio_recorrido import cerrar_ruta_en_tanda, salir_ruta
@@ -122,6 +125,26 @@ def _sin_clasificar(r: RutaDelDia) -> int:
     return sin_clasificar(p.tipo_cliente for p in r.paradas if p.estado is not EstadoParada.QUITADA)
 
 
+def _resumen_dia(rutas: list[RutaDelDia], fecha: date, hoy: date) -> dict[str, int]:
+    # El resumen es del día completo, no del filtro visual por tipo.
+    activas = [(r, p) for r in rutas for p in r.paradas if p.estado is not EstadoParada.QUITADA]
+    estados = Counter(p.estado for _, p in activas)
+    pc = [p for _, p in activas if grupo_de(p.tipo_cliente) is GrupoAviso.AUTOMATICO]
+    cobros = totales((p.estado, p.cobro) for _, p in activas if p.forma_pago is FormaPago.EFECTIVO)
+    return {
+        "total": len(activas),
+        "entregados": estados[EstadoParada.ENTREGADA],
+        "en_camino": estados[EstadoParada.EN_CAMINO],
+        "llegando": estados[EstadoParada.LLEGANDO],
+        "no_entregados": estados[EstadoParada.NO_ENTREGADA],
+        "programados": estados[EstadoParada.PROGRAMADA],
+        "avisos_pendientes": sum(_aviso_pendiente(r, p, fecha, hoy) for r, p in activas),
+        "kommo_sincronizados": sum(p.kommo.estado == "VERIFICADO" for p in pc),
+        "kommo_total": len(pc),
+        "cobros_pendientes": cobros.no + cobros.sin_dato,
+    }
+
+
 def _link(creado: datetime | None, se_puede: bool) -> dict[str, Any]:
     """Si la ruta tiene link activo y desde qué hora. Sin token: el link se pide aparte."""
     return {
@@ -172,6 +195,7 @@ def get_tablero(
     se_puede = ahora <= vencimiento_repartidor(elegida)
     sin_tipo = sum(_sin_clasificar(r) for r in rutas)
     return {
+        "resumen_dia": _resumen_dia(rutas, elegida, hoy),
         "sin_clasificar": sin_tipo,
         "aviso_sin_clasificar": texto_sin_clasificar(sin_tipo),
         "fecha": elegida.isoformat(),
@@ -228,6 +252,8 @@ _PAGINA = """<h1>Tablero del día</h1>
 <button id="avisos" type="button" aria-pressed="false">Activar sonido de avisos</button>
 <span id="estado" role="status" aria-live="polite"></span>
 </div>
+<div id="resumen-dia" class="resumen-dia" role="group"
+  aria-label="Resumen general del día" hidden></div>
 <div class="barra">
 <label for="grupo">Mostrar</label>
 <select id="grupo">
@@ -280,6 +306,15 @@ body{max-width:none;margin:1rem auto;padding:0 1rem;font-size:15px}
 .barra{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .barra label{margin:0}.barra input{width:auto;padding:.3rem}
 .barra button{margin:0;padding:.35rem .8rem}
+.resumen-dia{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));
+  gap:.4rem;margin:.7rem 0}
+.resumen-dia[hidden]{display:none}
+.indicador-dia{min-width:0;border:1px solid #ddd;border-radius:6px;padding:.4rem .6rem;
+  background:#f8f9fa;display:flex;flex-direction:column;gap:.1rem}
+.indicador-dia strong{font-size:1.25rem;line-height:1.2;font-variant-numeric:tabular-nums}
+.indicador-dia span{font-size:.85rem;line-height:1.25}
+.indicador-dia small{font-size:.72rem;color:#555}
+@media(max-width:480px){.resumen-dia{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #estado{color:#555;font-size:.85rem}
 .fijo{position:sticky;top:0;z-index:10;background:#fff;padding-top:.2rem}
 .caja{margin:.3rem 0;padding:.5rem .7rem;border:1px solid #ccc;border-radius:4px;
@@ -785,6 +820,8 @@ function celdaLink(p) {
   return td;
 }
 const estadoFilaKommo = {
+  NO_APLICA: 'No aplica',
+  SIN_CLASIFICAR: 'Sin clasificar',
   VERIFICADO: '🟢 Link verificado en Kommo',
   PENDIENTE: '🟡 Pendiente de sincronizar',
   RESINCRONIZAR: '🟠 Requiere resincronización',
@@ -922,6 +959,7 @@ async function cerrarRuta(ruta) {
   }
 }
 const estadosKommo = {
+  no_aplica: 'No aplica', sin_clasificar: 'Sin clasificar',
   listo: 'Listo para sincronizar', omitido: 'Omitido', sin_cambios: 'Sin cambios',
   actualizado: 'Actualizado', sin_confirmar: 'Sin confirmar', pendiente: 'Pendiente',
 };
@@ -1050,6 +1088,28 @@ function dibujarRuta(r) {
   }
   return s;
 }
+function dibujarResumen(d) {
+  const caja = $('resumen-dia');
+  const r = d.resumen_dia;
+  const indicadores = [
+    ['Pedidos', r.total],
+    ['Entregados', r.entregados],
+    ['En camino', r.en_camino],
+    ['Llegando', r.llegando],
+    ['No entregados', r.no_entregados],
+    ['Programados', r.programados],
+    ['Avisos pendientes', r.avisos_pendientes],
+    ['P/C sincronizados', r.kommo_sincronizados + '/' + r.kommo_total, 'Pedidos verificados'],
+    ['Cobros pendientes', r.cobros_pendientes, 'Entregados en efectivo sin confirmar'],
+  ];
+  caja.replaceChildren(...indicadores.map(([etiqueta, valor, detalle]) => {
+    const item = el('div', null, 'indicador-dia');
+    item.append(el('span', etiqueta), el('strong', String(valor)));
+    if (detalle) item.appendChild(el('small', detalle));
+    return item;
+  }));
+  caja.hidden = false;
+}
 function dibujar(d) {
   if (!d) return;
   ultimosDatos = d;
@@ -1070,9 +1130,12 @@ function dibujar(d) {
   });
   // Si nada cambió, no se redibuja: así la recarga automática no hace perder un clic ni el foco.
   const firma = JSON.stringify([
-    d.fecha, d.rutas, grupoElegido, [...enCurso].sort(), [...linksEnCurso].sort(),
+    d.fecha, d.rutas, d.resumen_dia, grupoElegido, [...enCurso].sort(), [...linksEnCurso].sort(),
     [...linksVisibles], [...mensajesLink],
   ]);
+  if (d.fecha === $('fecha').value && (firma !== ultimaFirma || $('resumen-dia').hidden)) {
+    dibujarResumen(d);
+  }
   if (firma === ultimaFirma) return;
   ultimaFirma = firma;
   const activo = document.activeElement;
@@ -1091,8 +1154,11 @@ function dibujar(d) {
 }
 async function cargar() {
   const carga = ++ultimaCarga;
+  const fecha = $('fecha').value;
+  if (ultimosDatos?.fecha !== fecha) $('resumen-dia').hidden = true;
+  if (!fecha) return;
   try {
-    const r = await fetch('/api/panel/tablero?fecha=' + encodeURIComponent($('fecha').value),
+    const r = await fetch('/api/panel/tablero?fecha=' + encodeURIComponent(fecha),
       { headers: { Accept: 'application/json' }, cache: 'no-store' });
     if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error(String(r.status));
@@ -1229,7 +1295,7 @@ $('avisos').addEventListener('click', alternarAvisos);
 pintarBotonAvisos();
 const inicial = new URLSearchParams(location.search).get('fecha');
 $('fecha').value = /^\\d{4}-\\d{2}-\\d{2}$/.test(inicial || '') ? inicial : hoy;
-$('fecha').addEventListener('change', () => { if ($('fecha').value) cargar(); });
+$('fecha').addEventListener('change', cargar);
 $('hoy').addEventListener('click', () => { $('fecha').value = hoy; cargar(); });
 $('actualizar').addEventListener('click', cargar);
 $('reintentar').addEventListener('click', cargar);

@@ -18,14 +18,17 @@ function kommo({
       this.textContent = campo === 'textarea' ? '' : borrador;
     }
     closest(selector) {
-      return selector === '.feed-compose' ? {innerText: tipo} : this;
+      return selector === '.feed-compose' ? {
+        innerText: tipo,
+        querySelector(selector) {
+          assert.equal(selector, '.feed-compose__quick-actions-wrapper');
+          return {getClientRects: () => [1], click: () => acciones.push('abrir selector')};
+        },
+      } : this;
     }
     getClientRects() { return [1]; }
     matches(selector) { return selector === campo; }
     querySelector() { return campo === 'imagen'; }
-    dispatchEvent(evento) {
-      acciones.push([evento.type, evento.key, evento.code, evento.keyCode, evento.which, evento.bubbles]);
-    }
   }
   const editor = new Editor();
   const location = new URL(url);
@@ -37,14 +40,13 @@ function kommo({
     removeEventListener: (nombre) => escucha.delete(nombre),
     execCommand: (...argumentos) => {
       acciones.push(argumentos);
+      if (sePuedeInsertar) editor.value = argumentos[2];
       return sePuedeInsertar;
     },
   };
   vm.runInNewContext(script, {
     Element: Editor,
-    KeyboardEvent: class {
-      constructor(type, opciones) { Object.assign(this, {type}, opciones); }
-    },
+    setTimeout: fn => fn(),
     location,
     document,
     history: {replaceState: (_estado, _titulo, url) => {
@@ -68,7 +70,7 @@ test('el atajo se escribe solo en el chat elegido y una sola vez', () => {
   e.clic();
   assert.deepEqual(e.acciones, [
     ['insertText', false, '/link seguimiento'],
-    ['keyup', 'o', 'KeyO', 79, 79, true],
+    'abrir selector',
   ]);
   assert.equal(e.location.hash, '');
 });
